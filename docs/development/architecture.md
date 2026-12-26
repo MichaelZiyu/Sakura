@@ -53,6 +53,20 @@ flowchart TB
 
 主仓库的 [`plugins/builtin/`](../../plugins/builtin/) 只维护[随应用发行的插件](../specs/release-storage.md#可选插件)。可选插件在各自仓库维护和发布，主仓库记录它们接入宿主所需的公共约定。
 
+## 架构维护
+
+- **新增模块时**，先对照[模块目录](#模块目录)确认职责和依赖方向，检查是否需要补充目录条目、职责说明和[静态导入规则](../../harness/architecture.yaml)。
+- **架构检查失败时**，对照模块职责和相关 ADR 定位越界依赖，优先修正实现。禁止仅为通过检查而删除或放宽规则、添加例外。如果现有边界确需调整，按下一条处理。
+- **改变架构边界时**，在[相关 ADR](../adr/README.md) 中说明改变的理由和代价，同步更新本页的模块关系、受影响的静态规则和[回归测试](../../tests/unit/test_architecture.py)，覆盖允许和禁止的导入。
+
+## 静态依赖检查
+
+运行结构图中的箭头表示调用，不能直接当作源码导入方向。例如 Assistant 可以请求模型服务，但不能导入模型插件的实现。具体边界见[静态导入规则](../../harness/architecture.yaml)，依据见[插件运行模式](../adr/process-plugin-isolation.md)和[公开 SDK](plugin-sdk.md)。
+
+在仓库根目录执行 `runtime\python.exe -m harness run architecture`。CI 的 Python 任务也执行这项检查。[检查器](../../tools/check_architecture.py)解析 `app/` 和 `plugins/builtin/` 下的 Python 源码，报告文件、行号、规则、引用目标和原因。函数内、条件分支和回退路径中的静态导入也会检查。动态加载、运行时服务授权、前端和 Rust 依赖不在这项检查范围内。
+
+`source` 是仓库相对目录，`forbid` 中的模块名按点分段匹配自身及子模块。`$plugins` 识别内置插件命名空间和带有 `plugin.yaml` 的插件目录短名，允许插件引用自身。公开 SDK 的短模块名如 `sakura_http` 可直接使用。
+
 ## 一次对话如何经过各模块
 
 ```mermaid

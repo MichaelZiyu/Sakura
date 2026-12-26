@@ -1,0 +1,30 @@
+version: 1
+plugin_root: plugins/builtin
+
+# 路径相对仓库根目录。forbid 匹配完整模块名及其子模块。
+# $plugins 匹配内置插件的完整路径和短包名，允许插件引用自身。
+rules:
+  - id: host-independent-of-plugins
+    source: app
+    forbid: [$plugins]
+    reason: 宿主通过插件运行时调用服务，不导入具体插件实现
+  - id: plugin-public-api-only
+    source: plugins/builtin
+    forbid: [app, $plugins, sakura_plugin_sdk]
+    reason: 插件使用公开 SDK 和服务契约，不导入宿主内部模块或其他插件
+  - id: storage-independent-of-host
+    source: app/storage
+    forbid: [app.core_host, app.plugins]
+    reason: 存储层不依赖业务编排和插件运行时
+  - id: sdk-independent-of-host
+    source: app/plugin_sdk
+    forbid: [app.core_host, app.plugins, app.storage, app.config, app.core, app.agent, app.voice]
+    reason: 公开 SDK 必须能在独立插件进程中使用
+  - id: runtime-independent-of-host
+    source: app/plugins
+    forbid: [app.core_host]
+    reason: 插件运行时通过注入的宿主服务接入业务
+  - id: local-independent-of-online
+    source: app
+    forbid: [services.sakura]
+    reason: 本地运行不依赖在线服务端源码

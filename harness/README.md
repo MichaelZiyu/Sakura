@@ -10,6 +10,7 @@ Harness 将现有 Python、前端、Rust 和平台测试组合为按功能选择
 runtime\python.exe -m harness list
 runtime\python.exe -m harness run <profile>
 runtime\python.exe -m harness run docs
+runtime\python.exe -m harness run architecture
 runtime\python.exe -m harness run journey-plugins
 ```
 
@@ -20,6 +21,8 @@ Python 测试依赖见 [requirements-dev.txt](../tools/requirements-dev.txt)。�
 需要浏览器的旅程依赖 Playwright，Windows 默认使用已安装的 Edge。真实窗口、音频设备和平台体验需在对应环境验证，模拟桥接通过不代表设备验证通过。
 
 Windows 键盘死锁回归使用隔离用户目录启动真实桌面壳，交错发送按键和焦点消息并检查窗口响应。退出当前 Sakura 并运行 `cargo build --manifest-path desktop/src-tauri/Cargo.toml --locked` 后，执行 `runtime\python.exe -m harness run runtime-v2-windows-keyboard`。
+
+`architecture` 按[架构约定](../docs/development/architecture.md#静态依赖检查)检查 Python 静态导入。修改模块依赖、插件入口或 SDK 时运行。
 
 ## 结果与隔离
 

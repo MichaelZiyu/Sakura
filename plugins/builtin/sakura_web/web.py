@@ -11,10 +11,7 @@ from ipaddress import ip_address
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlparse
 
-try:
-    from sakura_http import proxy_for_url
-except ImportError:
-    from app.plugin_sdk.sakura_http import proxy_for_url
+from sakura_http import proxy_for_url
 
 
 DEFAULT_TIMEOUT_SECONDS = 12

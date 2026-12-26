@@ -1,6 +1,10 @@
 {
   "schema_version": 1,
   "profiles": {
+    "architecture": {
+      "description": "检查 Python 宿主、SDK 与内置插件的静态导入边界",
+      "cases": ["architecture-check"]
+    },
     "settings-layout": {
       "description": "验证设置侧栏尺寸适配和全窗口滚动条交互",
       "cases": ["settings-sidebar-browser", "scrollbars-browser"]
@@ -458,6 +462,13 @@
       "env": {
         "NO_COLOR": "1"
       }
+    },
+    {
+      "id": "architecture-check",
+      "description": "按 architecture.yaml 检查 Python 导入",
+      "argv": ["{python}", "tools/check_architecture.py"],
+      "timeout_seconds": 60,
+      "env": {"PYTHONIOENCODING": "utf-8"}
     },
     {
       "id": "docs-check",
