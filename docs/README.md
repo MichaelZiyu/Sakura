@@ -29,6 +29,8 @@ Sakura 让你把喜欢的角色带到桌面。先[导入角色、接通模型](g
 | 文档 | 内容 |
 |---|---|
 | [贡献指南](../.github/CONTRIBUTING.md) | 开发环境、目录与提交 |
+| [知识管理](development/knowledge-management.md) | 判断哪些变化值得记录，更新对应文档并核对入口 |
+| [执行计划](development/execution-plan.md) | 管理待办，接续和归档复杂任务，记录与清理技术债务 |
 | [界面设计规范](development/ui-design.md) | 设置页与角色工坊的视觉约定，以及聊天记录和日志的设计边界 |
 | [Plugin API v4](development/plugin-sdk.md) | 清单、通用接口、设置贡献与最小插件 |
 | [插件能力接入](development/plugin-recipes.md) | 模型、Assistant、语音、MCP 等公共服务接口 |
@@ -40,10 +42,6 @@ Sakura 让你把喜欢的角色带到桌面。先[导入角色、接通模型](g
 
 ## 决策改变时
 
-先确认原来想保住的体验。规格与源码不一致时，沿相关提交查到后续修复，再从实际入口和回归测试核对。比如合成可以提前，字幕仍要等角色开口。只看合成调度，很容易漏掉[展示时序](specs/window-presentation.md#一条回复的展示流程)。
-
-- 只换实现时，更新受影响的源码入口和接口示例。普通修复保留原有要求，用回归测试验证。
-- 确认行为改变时，改写所属 Spec 中的场景和预期结果，同步相关使用说明与官网摘要。
-- 跨模块取舍改变时，更新对应 ADR 的理由和代价。只有独立的新决策才另开一篇。
+按[知识管理中的更新规则](development/knowledge-management.md#决策改变时)区分实现调整、行为变化和跨模块取舍，找到需要同步的文档。
 
 旧方案留在 Git，已发布版本见 [Releases](https://github.com/Rvosy/Sakura/releases)。[当前发行说明](CHANGELOG.md) · [协作约定](../AGENTS.md) · [项目主页](../README.md)

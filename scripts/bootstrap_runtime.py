@@ -84,6 +84,16 @@ def extract_archive(archive: Path, destination: Path, strip_components: int) -> 
         bundle.extractall(destination, members=members, **kwargs)
 
 
+def configure_windows_runtime(runtime_root: Path) -> None:
+    # The embeddable distribution ignores PYTHONPATH and the working directory.
+    # Keep its stdlib entries and expose development packages and the repo root.
+    for path in runtime_root.glob("python*._pth"):
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        missing = [item for item in ("Lib/site-packages", "..", "import site") if item not in lines]
+        if missing:
+            path.write_text("\n".join(lines + missing) + "\n", encoding="utf-8")
+
+
 def stage_runtime(
     *,
     repo_root: Path,
@@ -93,7 +103,11 @@ def stage_runtime(
     runtime_root = repo_root / "runtime"
     python = runtime_python(runtime_root, target)
     if python.is_file():
+        if target == "windows-x64":
+            configure_windows_runtime(runtime_root)
         return python
+    if target == "windows-x64" and runtime_root.exists() and any(runtime_root.iterdir()):
+        raise BootstrapRuntimeError(f"Missing python.exe in non-empty directory: {runtime_root}")
 
     manifest_path = (
         repo_root / "desktop" / "src-tauri" / "runtime-layouts" / target / "runtime-manifest.json"
@@ -121,6 +135,8 @@ def stage_runtime(
             raise BootstrapRuntimeError(f"BOOTSTRAP_RUNTIME_MISSING_PYTHON: {staged_python}")
         mode = staged_python.stat().st_mode
         staged_python.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        if target == "windows-x64":
+            configure_windows_runtime(staging)
         if runtime_root.exists():
             shutil.rmtree(runtime_root)
         staging.rename(runtime_root)

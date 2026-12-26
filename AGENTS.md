@@ -1,21 +1,16 @@
 # Sakura 开发指南
 
-通用协作、表达、反过度防御与 Git 规则沿用全局 `AGENTS.md`，本文件仅保留 Sakura 专属约定与入口。
+通用协作、表达、反过度防御与 Git 规则见全局 `AGENTS.md`。项目文档从[文档总览](docs/README.md)进入。
 
-## 项目约束
+## 开始与继续任务
 
-- 主程序尽量单薄，具体能力优先通过插件扩展。
-- 界面修改遵循 [设计规范](docs/development/ui-design.md) 的适用范围；设置页、角色工坊、聊天记录和运行日志按各自用途设计，保留未保存输入。
-- 通过 PR 合并到 `main`，PR 标题沿用提交格式，正文用中文说明改动和验证结果。
+- 记录待办、开始复杂任务、继续或暂停已有工作时，查[执行计划](docs/development/execution-plan.md)。
+- 确定功能归属时，查[模块目录](docs/development/architecture.md#模块目录)和[插件接入](docs/development/plugin-sdk.md)，优先通过插件扩展，保持主程序轻量。
+- 修改界面时，按[设计规范](docs/development/ui-design.md#适用范围)确认页面边界，保留未保存输入。
+- 发现暂不处理的技术问题时，按[技术债务](docs/development/execution-plan.md#技术债务)判断是否记录。
 
-## 开发与验证入口
+## 验证与收尾
 
-文档见 [文档总览](docs/README.md)，验证见 [Harness](harness/README.md)。
-
-使用项目自带 Python：Windows 为 `runtime\python.exe`，macOS/Linux 为 `runtime/bin/python`。下列 `python` 替换为对应路径，按改动范围运行局部检查或测试：
-
-```
-python -m harness list
-python -m harness run <profile>
-python -m pytest -q <相关测试文件>
-```
+- 验证改动时，按[贡献指南](.github/CONTRIBUTING.md#验证)和 [Harness](harness/README.md) 使用项目自带 Python 运行相关检查。
+- 每次开发任务结束前，按[知识管理](docs/development/knowledge-management.md)判断并同步受影响的文档。涉及待办或计划时，按[计划收尾](docs/development/execution-plan.md#计划收尾)处理。
+- 提交或合并时，遵循[提交与 PR](.github/CONTRIBUTING.md#提交与-pr)。

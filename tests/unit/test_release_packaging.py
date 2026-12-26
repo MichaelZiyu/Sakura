@@ -154,6 +154,48 @@ def test_runtime_archive_does_not_retry_local_or_permanent_failures(tmp_path, mo
     assert not list(tmp_path.glob('.*.partial-*'))
 
 
+def test_bootstrap_windows_embedded_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from scripts import bootstrap_runtime
+
+    target = "windows-x64"
+    layout = tmp_path / "desktop/src-tauri/runtime-layouts" / target
+    layout.mkdir(parents=True)
+    (layout / "runtime-manifest.json").write_text(
+        json.dumps({"target": target, "archive": {"fileName": "embed.zip"}}),
+        encoding="utf-8",
+    )
+
+    def download(manifest: Path, destination: Path):
+        assert manifest == layout / "runtime-manifest.json"
+        with zipfile.ZipFile(destination, "w") as archive:
+            archive.writestr("python.exe", b"test")
+            archive.writestr("python312._pth", "python312.zip\n.\n#import site\n")
+
+    monkeypatch.setattr(bootstrap_runtime, "download_and_verify", download)
+    python = bootstrap_runtime.stage_runtime(repo_root=tmp_path, target=target)
+    assert python == tmp_path / "runtime/python.exe"
+    pth = python.with_name("python312._pth")
+    original = pth.read_text(encoding="utf-8")
+    assert original.splitlines() == [
+        "python312.zip", ".", "#import site", "Lib/site-packages", "..", "import site"
+    ]
+    monkeypatch.setattr(bootstrap_runtime, "download_and_verify", lambda *_: pytest.fail("redownload"))
+    assert bootstrap_runtime.stage_runtime(repo_root=tmp_path, target=target) == python
+    assert pth.read_text(encoding="utf-8") == original
+
+
+def test_bootstrap_windows_preserves_incomplete_runtime(tmp_path: Path):
+    from scripts import bootstrap_runtime
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    marker = runtime / "local.txt"
+    marker.write_text("keep", encoding="utf-8")
+    with pytest.raises(bootstrap_runtime.BootstrapRuntimeError, match="non-empty"):
+        bootstrap_runtime.stage_runtime(repo_root=tmp_path, target="windows-x64")
+    assert marker.read_text(encoding="utf-8") == "keep"
+
+
 def test_bootstrap_runtime_stages_linux_layout_from_pinned_archive(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

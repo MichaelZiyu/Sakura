@@ -211,6 +211,8 @@ Mem0 长时间停在初始化时，查看用户数据目录下的 `data/logs/sak
 
 准备 Rust 和 Node.js，在仓库根目录执行安装与启动脚本。安装脚本在缺少 `runtime/` 时下载项目指定的 Python，启动脚本增量编译并启动开发版。
 
+Windows 首次从源码安装时，需要带 pip 的 Python 3 来下载并配置运行时。安装脚本依次查找仓库的 `.venv`、`py -3` 和 `python`。后续运行使用 `runtime\python.exe`。如果已有非空的 `runtime\` 目录却缺少 `python.exe`，先检查并备份该目录，将它移出后再重试。
+
 Windows：
 
 ```powershell
