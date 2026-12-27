@@ -1,0 +1,19 @@
+api: 4
+id: sakura.model.codex
+name: Codex SDK
+description: 使用本机 Codex 登录的账号进行文本对话，在模型页开启。
+version: 0.1.0
+runtime: subprocess
+entry: plugin:CodexPlugin
+enabled: true
+provides:
+  - sakura.model.codex
+requires:
+  - sakura.model.openai_compatible
+  - sakura.host.artifacts
+  - sakura.host.model_slots.v2
+  - sakura.host.settings
+presentation:
+  kind: provider
+  category: model
+  icon: brain

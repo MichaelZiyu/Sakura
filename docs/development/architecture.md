@@ -39,7 +39,7 @@ flowchart TB
 | 插件运行时 | 安装、独立依赖、服务路由、贡献和实例生命周期 | `app/plugins/`、`app/plugin_sdk/` | [插件](../specs/plugin-runtime.md) |
 | 设置 | 配置归属、页面贡献、草稿、保存与应用 | `desktop/frontend/settings/`、`app/core_host/plugin_settings.py` | [设置](../specs/settings.md) |
 | 对话与 Assistant | 统一受理、模型工具循环、取消和最终提交 | `app/core_host/real_chat.py`、`plugins/builtin/sakura_assistant/` | [对话](../specs/conversation.md) |
-| 模型服务 | 连接凭据、模型目录、选择槽和实际请求 | `app/core_host/provider_settings.py`、`plugins/builtin/sakura_model_openai_compatible/` | [模型](../specs/model-services.md) |
+| 模型服务 | 连接凭据、模型目录、选择槽和实际请求 | `app/core_host/provider_settings.py`、`plugins/builtin/sakura_model_openai_compatible/`、`plugins/builtin/sakura_model_codex/` | [模型](../specs/model-services.md) |
 | 历史与记忆 | 已发生的对话事实、轮次读取、记忆整理与召回 | `app/storage/`、[Mem0](https://github.com/Rvosy/Sakura-Mem0) | [历史与记忆](../specs/timeline-memory.md) |
 | 角色与工坊 | 角色身份、资源、草稿、导入导出和局部更新 | `app/core_host/character_studio.py`、`desktop/frontend/studio/` | [角色](../specs/characters.md) |
 | 窗口与表现 | 可见范围、命中、表现控制和段落呈现 | `desktop/frontend/pet/`、`app/core_host/visual_host.py`、`desktop/src-tauri/` | [窗口与表现](../specs/window-presentation.md) |

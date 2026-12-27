@@ -103,3 +103,20 @@ plugins/builtin/**/*.py[cod]
 
 # 本地独立插件仓库
 /github-plugins/
+
+# 本地启动入口和用户数据
+/start.bat
+/config/
+/data/
+/models/
+
+# 角色卡、立绘包、语音包和本地推理权重
+*.char
+*.visual
+*.voice
+*.ckpt
+*.pth
+*.pt
+*.onnx
+*.safetensors
+*.gguf

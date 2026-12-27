@@ -23,6 +23,7 @@ TARGETS = {"windows-x64", "macos-arm64", "linux-x64"}
 BUILTIN_PLUGINS = {
     "sakura_assistant",
     "sakura_model_openai_compatible",
+    "sakura_model_codex",
     "sakura_screen_awareness",
     "sakura_mcp",
     "sakura_portrait",

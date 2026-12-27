@@ -18,7 +18,8 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app/plugin_sdk"))
 from sakura_downloads import uv_download_environment
 
-PLUGIN_DIRECTORIES = ("sakura_assistant", "sakura_model_openai_compatible", "sakura_web", "sakura_mcp", "sakura_sakuratts")
+PLUGIN_DIRECTORIES = ("sakura_assistant", "sakura_model_openai_compatible", "sakura_model_codex",
+                      "sakura_web", "sakura_mcp", "sakura_sakuratts")
 _PLUGIN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 

@@ -511,6 +511,7 @@ def _minimal_stage(root: Path, target: str) -> Path:
     plugin_ids = {
         "sakura_assistant": "sakura.assistant.default",
         "sakura_model_openai_compatible": "sakura.model.openai_compatible",
+        "sakura_model_codex": "sakura.model.codex",
         "sakura_screen_awareness": "sakura.screen_awareness",
         "sakura_mcp": "sakura.mcp",
         "sakura_portrait": "sakura.portrait",
@@ -593,7 +594,7 @@ def test_release_builds_private_dependencies_for_builtins(
     assert all(command[0] == str(stage / "python/tools/uv") for command in commands)
     assert {Path(command[command.index("--target") + 1]).name for command in commands} == {
         "sakura.assistant.default", "sakura.mcp", "sakura.web", "sakura.model.openai_compatible",
-        "sakura.tts.sakuratts",
+        "sakura.tts.sakuratts", "sakura.model.codex",
     }
     validate_layout(stage, "macos-arm64", portable=False)
 
