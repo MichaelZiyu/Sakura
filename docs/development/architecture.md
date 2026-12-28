@@ -45,7 +45,7 @@ flowchart TB
 | 窗口与表现 | 可见范围、命中、表现控制和段落呈现 | [桌宠装配](../../desktop/frontend/pet/bootstrap.js)、`app/core_host/visual_host.py`、`desktop/src-tauri/` | [窗口与表现](../specs/window-presentation.md) |
 | 语音 | 录音采集、识别、合成、播放和历史留存 | `app/core_host/asr_boundary.py`、`app/core_host/tts_boundary.py`、TTS / ASR Hub | [语音](../specs/voice.md) |
 | SakuraTTS | 整合包、推理进程、模型预加载与本地合成 | `plugins/builtin/sakura_sakuratts/` | [SakuraTTS](../specs/sakuratts.md) |
-| 屏幕感知 | 手动截图、定时观察、主动互动和截图消费 | `app/core_host/screen_host.py`、`plugins/builtin/sakura_screen_awareness/` | [屏幕感知](../specs/screen-awareness.md) |
+| 屏幕感知 | 手动截图、环境观察、期待和空闲计时、截图消费 | `app/core_host/screen_host.py`、`plugins/builtin/sakura_screen_awareness/` | [屏幕感知](../specs/screen-awareness.md) |
 | 工具与 MCP | 工具登记执行、MCP 连接、联网和浏览器能力 | `app/core_host/tools.py`、`plugins/builtin/sakura_mcp/` | [工具与 MCP](../specs/tools-mcp.md) |
 | 诊断 | 操作日志、原始错误、Trace 与远程报告 | `desktop/src-tauri/src/runtime_log.rs`、`app/core_host/runtime_logging.py` | [诊断](../specs/diagnostics.md) |
 | 发行与存储 | 程序交付、用户数据保留与更新 | `tools/release/`、`app/plugins/update_transaction.py` | [发行与存储](../specs/release-storage.md) |

@@ -22,7 +22,9 @@
 
 ## 验收与验证
 
-已核对 SDK 0.180.0 和本机模型列表。使用 ImageInput 和结构化函数请求复用 Sakura 工具循环，保留临时只读线程，禁用 Codex 原生执行工具。已用 gpt-6.2-sol 实测通过纯蓝 PNG 结构化识别和独立工具往返（宿主 ToolRegistry 返回随机值，模型复述一致）。复现时设置 SAKURA_TEST_CODEX_MODEL 后运行 pytest tests/unit/test_codex_provider.py -k live。用可控时间和随机结果复现以下场景。
+已核对 SDK 0.180.0 和本机模型列表。使用 ImageInput 和结构化函数请求复用 Sakura 工具循环，保留临时只读线程，禁用 Codex 原生执行工具。已用 gpt-6.2-sol 实测通过纯蓝 PNG 结构化识别和独立工具往返（宿主 ToolRegistry 返回随机值，模型复述一致）。复现时设置 SAKURA_TEST_CODEX_MODEL 后运行 pytest tests/unit/test_codex_provider.py -k live。
+
+以下场景均通过，时间和随机结果用可控输入复现。
 
 1. 提问播放结束后等待 300 Tick。第 180 Tick 收到回复时，原到期点无通知。无输入时第 300 Tick 仅通知一次，包含原描述、300 Tick、5 秒及无输入事实。
 2. 到期后选择沉默并再等 600 Tick，新等待独立计时。省略期待则进入空闲，触发自主活动后即使沉默也从零累计。
@@ -32,7 +34,7 @@
 6. 分别验证只读取终端摘要、需要时请求截图、无权限、撤权与换角。核对后续推理使用文字摘要，旧图不重复上传。
 7. 用已知内容的测试图验证 Codex 能识别画面并返回结构化回复。单独验证工具调用、宿主执行和结果回传；能力不足时不得丢图或虚报成功。
 
-## 实施决策
+## 实施决策与验证记录
 
 - silent=true 与空 segments 同时出现才算沉默。期待限正整数 Tick，最长一天。Core 在提交成功后发 reply.ready，按会话和互动版本关联，发言等待桌宠 presentation.completed（无语音时为字幕结束）。
 - 用户文字、语音、手动附件和插件提交进入统一受理。窗口、终端与截图只增加资料。空闲超过 checkIntervalMinutes 后每隔 cooldownMinutes 判定一次，第 n 次概率 min(n/4, 1)，采样不再单独触发。
@@ -48,3 +50,10 @@
 - 组合回归 194 项通过、2 项在线测试按默认设置跳过（已独立实测），1 项阻塞读取取消测试在本地服务收到请求前超过 3 秒。原断言不变，单独复核取消、关机和 EOF 三个阻塞读取场景全部通过。
 
 - 会话代次变化清除旧计时和环境缓存。窗口采集与截图按同一宿主授权单次消费。宿主、屏幕与计时回归 52 项，前端聊天、播放与互动 69 项通过。更新后的环境旅程、启动与退出 9 项，最终聊天提交、图片和环境复核 5 项通过。
+
+## 验收结论
+
+1. [计时与宿主测试](../../../tests/unit/test_screen_plugin_hosts.py)覆盖播放后 300 Tick、180 Tick 输入打断、同刻抢占、单次通知、600 Tick 续等、沉默回到空闲、暂停与恢复、会话重置和撤权。休眠通过冻结有效时钟验证。
+2. [回复协议测试](../../../tests/unit/test_reply_prompt_contract.py)及 [Core 集成](../../../tests/integration/test_core_host_real_chat_integration.py)验证显式沉默、错误修复、表现控制、历史提交和取消。前端通过 node --test 运行 chat-presentation、tts-runtime 和 host-interaction，覆盖无语音展示及播放结束。
+3. [环境旅程](../../../tests/integration/test_context_plugin_chat.py)使用本地 HTTP 模型、临时终端日志、模拟的窗口和图像响应。实际执行插件、工具、Artifact 交付、历史回读和自动受理。自动活动使用可控时钟和随机数。图片识别与工具往返另用真实 Codex 测试。
+4. 项目 Python 执行 harness run docs、architecture、journey-pet-entry 通过。桌宠旅程使用模拟 Tauri 桥。Windows Cargo 截图测试含真实显示器采集，未实测真实第三方窗口内容、整机休眠、音频硬件和其他操作系统。
