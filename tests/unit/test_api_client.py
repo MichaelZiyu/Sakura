@@ -165,7 +165,7 @@ def test_chat_requests_structured_json_and_parses_reply(monkeypatch):
     response_format = received[0]["response_format"]
     assert response_format["type"] == "json_schema"
     assert response_format["json_schema"]["strict"] is True
-    assert response_format["json_schema"]["schema"]["required"] == ["segments"]
+    assert response_format["json_schema"]["schema"]["required"] == ["segments", "silent", "expectation"]
     assert [(segment.text, segment.translation) for segment in reply.segments] == [("うん。", "嗯。")]
 
 

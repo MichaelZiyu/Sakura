@@ -147,27 +147,55 @@ pub fn dispatch(app: &tauri::AppHandle, handle: &ShellLifecycleHandle, event: Va
         let Some(session_id) = payload.get("sessionId").and_then(Value::as_str) else {
             return;
         };
+        if payload["query"] == "windows" {
+            let mut response =
+                json!({"generationId":generation_id,"requestId":request_id,"sessionId":session_id});
+            match xcap::Window::all() {
+                Ok(windows) => {
+                    response["windows"] = Value::Array(windows.into_iter().filter_map(|window| {
+                        if window.is_minimized().ok()? { return None; }
+                        let title = window.title().ok()?;
+                        if title.trim().is_empty() { return None; }
+                        Some(json!({
+                            "id":window.id().ok()?, "pid":window.pid().ok()?,
+                            "app":window.app_name().unwrap_or_default().chars().take(80).collect::<String>(),
+                            "title":title.chars().take(160).collect::<String>(),
+                            "active":window.is_focused().unwrap_or(false)
+                        }))
+                    }).take(100).collect());
+                }
+                Err(_) => response["error"] = json!({"code":"WINDOW_LIST_FAILED"}),
+            }
+            let _ = handle.settings_request(None, "host.screen.result", response);
+            return;
+        }
         let Some(resolution) = payload.get("resolution").and_then(Value::as_str) else {
             return;
         };
         let manager = app.state::<Arc<CaptureManager>>().inner().clone();
-        let result = app
-            .cursor_position()
-            .map_err(|source_error| {
-                crate::runtime_log::diagnostic_error(
-                    "SCREEN_CAPTURE_CURSOR_UNAVAILABLE",
-                    source_error,
-                )
-            })
-            .and_then(|cursor| {
-                manager.capture_host_frame(
-                    &generation_id,
-                    session_id,
-                    cursor.x.round() as i32,
-                    cursor.y.round() as i32,
-                    resolution,
-                )
-            });
+        let result = if let Some(target) = payload.get("window") {
+            match serde_json::from_value::<[u32; 2]>(target.clone()) {
+                Ok([id, pid]) => manager.capture_host_window(&generation_id, id, pid, resolution),
+                Err(_) => Err("WINDOW_TARGET_INVALID".to_string()),
+            }
+        } else {
+            app.cursor_position()
+                .map_err(|source_error| {
+                    crate::runtime_log::diagnostic_error(
+                        "SCREEN_CAPTURE_CURSOR_UNAVAILABLE",
+                        source_error,
+                    )
+                })
+                .and_then(|cursor| {
+                    manager.capture_host_frame(
+                        &generation_id,
+                        session_id,
+                        cursor.x.round() as i32,
+                        cursor.y.round() as i32,
+                        resolution,
+                    )
+                })
+        };
         let mut response =
             json!({"generationId":generation_id,"requestId":request_id,"sessionId":session_id});
         match &result {

@@ -614,3 +614,123 @@ def test_autonomy_pauses_while_busy_and_restarts_after_silence():
     now[0] += 60
     assert clock.consume(settings) == (None, 180)
     assert clock.remaining(settings) == 120
+
+
+def test_terminal_and_window_observations_are_scoped_and_read_only(tmp_path):
+    from plugins.builtin.sakura_screen_awareness.environment import Environment
+    from plugins.builtin.sakura_screen_awareness.settings import ScreenAwarenessSettings
+    handlers, now = {}, [1700000000]
+
+    def register(descriptor, callback):
+        name = descriptor["name"]
+        handlers[name] = callback
+        return lambda: handlers.pop(name)
+
+    state = {"sessionId": "first", "characterId": "a"}
+    active = {"id": 1, "pid": 2, "active": True, "app": "editor", "title": "old"}
+    host = SimpleNamespace(windows=lambda _: {"windows": [active.copy()]})
+    env = Environment(SimpleNamespace(current=state.copy), None, host, SimpleNamespace(register=register),
+                      clock=lambda: now[0])
+    path = tmp_path / "terminal.jsonl"
+    path.write_text('{"summary":"before grant"}\n')
+    env.configure(ScreenAwarenessSettings(windows=True, terminal=str(path)))
+    env.sample("first")
+    active.update(title="new", active=False)
+    with path.open("a") as stream:
+        stream.write('{"summary":"failed","output":"compile detail"}\n')
+    env.sample("first")
+    assert "capture_screen" not in handlers
+    summaries = str(env.context({"character_id": "a"}))
+    assert "failed" in summaries and "new" in summaries
+    assert "before grant" not in summaries and "compile detail" not in summaries
+    read = handlers["read_terminal_output"]
+    assert read({})["output"] == "compile detail"
+    now[0] += 7200
+    assert read({})["isError"] and not env.context({"character_id": "a"})
+    state.update(sessionId="second", characterId="b")
+    env.sample("second")
+    assert read({})["isError"] and not env.context({"character_id": "a"})
+    env.configure(ScreenAwarenessSettings())
+    assert not handlers and read({})["isError"]
+
+
+def test_observation_revocation_during_capture_releases_resource():
+    from plugins.builtin.sakura_screen_awareness.environment import Environment
+    from plugins.builtin.sakura_screen_awareness.settings import ScreenAwarenessSettings
+    released = []
+
+    def capture(request):
+        assert request["window"] == [1, 2]
+        env.configure(ScreenAwarenessSettings())
+        return {"resourceId": "old"}
+
+    env = Environment(SimpleNamespace(current=lambda: {"sessionId": "a"}),
+        SimpleNamespace(capture=capture, release=released.append), None,
+        SimpleNamespace(register=lambda *_: lambda: None))
+    settings = ScreenAwarenessSettings(windows=True, on_demand=True)
+    env.configure(settings)
+    assert env.read("capture_window", {"id": 1, "pid": 2}, settings)["isError"]
+    assert released == ["old"]
+
+
+def test_capture_window_target_and_one_shot_artifact():
+    def emit(_name, payload):
+        assert payload["window"] == [12, 34]
+        screen.complete({**payload, "resource": {}})
+
+    screen = ScreenHost("generation", session_provider=lambda: "session", emit_callback=emit,
+                        resource_consumer=lambda *a, **kw: observation(),
+                        export_image=lambda owner, data: (owner, data))
+    with caller():
+        image = screen.capture({"operationId": "one", "sessionId": "session", "resolution": "720p", "window": [12, 34]})
+    with caller(scope="wrong"), pytest.raises(ScreenHostError, match="UNAUTHORIZED"):
+        screen.take_image("session", image["resourceId"])
+    with caller():
+        assert screen.take_image("session", image["resourceId"]) == ("plugin-a", bytes(1))
+        with pytest.raises(ScreenHostError, match="UNAUTHORIZED"):
+            screen.take_image("session", image["resourceId"])
+
+
+def test_detach_clears_wait_even_if_the_same_role_returns():
+    now, sent = [0], []
+    facts = dict(sessionId="A", interactionRevision=1, sessionEpoch=0, activityRevision=1, idle=True)
+    runtime = ScreenAwarenessRuntime(None, SimpleNamespace(current=facts.copy, submit=sent.append),
+        SimpleNamespace(get=lambda: {"enabled": False}), clock=lambda: now[0])
+    runtime.notify("ready", dict(facts, operationId="a", hasSpeech=False,
+                                expectation={"duration": 300, "description": "等回答"}))
+    runtime.tick()
+    facts["sessionEpoch"] += 1
+    now[0] = 5
+    runtime.tick()
+    now[0] = 10
+    runtime.tick()
+    assert sent == []
+    runtime.close()
+
+
+def test_same_time_input_revision_wins_even_if_user_turn_already_finished():
+    state = {"sessionId": "session", "characterId": "a", "characterName": "A", "idle": True, "interactionRevision": 2}
+    host = ChatHost(boundary_provider=lambda: SimpleNamespace(current_host_state=state.copy),
+                    screen_host=None, emit_callback=lambda *_: None)
+    host.set_ui_state({"sessionId": "session", "idle": True, "activityRevision": 1})
+    with caller():
+        assert host.submit({"sessionId": "session", "message": "old", "resources": [], "interactionRevision": 1}) == {
+            "accepted": False, "reasonCode": "CHAT_ADMISSION_EXPIRED"}
+
+
+def test_sleep_does_not_consume_the_remaining_wait():
+    from plugins.builtin.sakura_screen_awareness.timing import TurnTimer
+    from plugins.builtin.sakura_screen_awareness.settings import ScreenAwarenessSettings
+    awake = [0]
+    timer = TurnTimer(lambda: awake[0], lambda: 0)
+    facts = dict(sessionId="a", interactionRevision=1, idle=True)
+    event = dict(facts, operationId="first", hasSpeech=False, expectation={"description": "wait", "duration": 300})
+    timer.observe(facts, [("ready", event, 0)])
+    awake[0] = 3
+    # Sleep advances wall time only. Repeated checks at resume see the same awake clock.
+    for _ in range(3):
+        timer.observe(facts, [])
+        assert timer.remaining(ScreenAwarenessSettings()) == 2
+    awake[0] = 5
+    assert timer.consume(ScreenAwarenessSettings()) == (event["expectation"], 5)
+    assert timer.consume(ScreenAwarenessSettings()) is None

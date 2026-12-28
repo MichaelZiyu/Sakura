@@ -225,12 +225,13 @@ class PluginRuntimeApplication:
             exports=("characters", "history", "begin", "poll", "cancel", "theme"),
         )
         self.screen = ScreenHost(generation_id, commit_scope=commit_scope,
+            export_image=self._host_services.create_screen_artifact,
             session_provider=lambda: self._chat_boundary.current_host_state()["sessionId"] if self._chat_boundary else None,
             emit_callback=self._emit_desktop_event)
         self.chat = ChatHost(boundary_provider=lambda: self._chat_boundary,
             screen_host=self.screen, emit_callback=self._emit_desktop_event, commit_scope=commit_scope,
             notify_callback=self.emit_event, invoke_callback=self.invoke_callback)
-        self._manager.install_host_service(HOST_SCREEN_SERVICE, self.screen, exports=("capture", "release", "release_capture"))
+        self._manager.install_host_service(HOST_SCREEN_SERVICE, self.screen, exports=("capture", "release", "release_capture", "windows", "take_image"))
         self._manager.install_host_service(HOST_CHAT_SERVICE, self.chat,
             exports=("current", "submit", "cancel", "record_activity", "register_record_opener"))
         self.visual_controls = HostVisualService(binding_provider=self._current_visual_binding,

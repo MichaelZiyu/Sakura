@@ -2679,7 +2679,7 @@ class Plugin:
         context.provide("fixture.screen.service", object(), exports=())
 ''')
     original = Path(__file__).resolve().parents[2] / "plugins/builtin/sakura_screen_awareness"
-    for source in ("policy.py", "settings.py", "prompts.py", "plugin.py"):
+    for source in ("policy.py", "settings.py", "prompts.py", "timing.py", "environment.py", "plugin.py"):
         shutil.copy2(original / source, plugin / ("awareness.py" if source == "plugin.py" else source))
     manager = PluginRuntimeManager(roots, "generation-screen-cleanup", PluginInventory(roots).scan().runtime_specs)
     calls, captured = [], []

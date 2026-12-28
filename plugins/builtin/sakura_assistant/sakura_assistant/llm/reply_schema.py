@@ -85,5 +85,5 @@ def reply_schema(tones=None, visual=None, *, include_observation=False):
 
 
 def reply_response_format(tones=None, visual=None, *, include_observation=False):
-    # 期待、沉默和表现控制均允许省略。
-    return response_format("sakura_reply", reply_schema(tones, visual, include_observation=include_observation), strict=False)
+    # 严格输出用 null 表示不等待。形态的可选字段不能强制生成。
+    return response_format("sakura_reply", reply_schema(tones, visual, include_observation=include_observation), strict=not bool(visual))

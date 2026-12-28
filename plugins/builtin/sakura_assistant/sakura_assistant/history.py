@@ -456,6 +456,13 @@ def assemble_recent_turns(
                     messages.append({"role": "user", "content": text})
                 elif str(entry.kind) in {"observation", "system"}:
                     text = entry.payload["text"]
+                    visual = entry.payload.get("visual")
+                    if isinstance(visual, Mapping) and visual.get("analysisStatus") == "succeeded":
+                        created = _timeline_entry_datetime(entry)
+                        if created and created.timestamp() >= observation_cutoff:
+                            messages.append(_history_fact(text, observation_origin=entry.origin,
+                                                          captured_at=visual.get("capturedAt", entry.created_at)))
+                        continue
                     if not isinstance(text, str):
                         raise TypeError("invalid")
                     if text.strip():

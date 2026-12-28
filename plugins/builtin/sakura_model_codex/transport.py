@@ -47,6 +47,10 @@ def prompt(request):
     if fmt.get("type") == "json_object":
         instructions.append("Return only a JSON object.")
     tools = request.get("tools") if request.get("toolChoice") != "none" else None
+    if not tools and schema and fmt["json_schema"].get("strict") is False:
+        # Codex output_schema forces strict properties, including optional visual controls.
+        instructions.append("Return only JSON matching " + json.dumps(schema, ensure_ascii=False))
+        schema = None
     if tools:
         instructions.extend([
             "Sakura can execute one function per step. Return tool and a JSON object encoded in arguments, "

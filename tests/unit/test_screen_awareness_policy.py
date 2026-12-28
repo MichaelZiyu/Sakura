@@ -19,14 +19,13 @@ def make_policy():
 
 def test_plugin_collects_ordered_batch_without_waking():
     now, _, _, step = make_policy()
-    for count, timestamp in enumerate((60, 120, 180), 1):
+    for timestamp in (60, 120, 180):
         now[0] = timestamp
         plan = step()
         assert plan["action"] == "capture"
         assert plan["resolution"] == "1080p"
         assert plan["batchLimit"] == 3
-        result = step(revision=plan["revision"], count=count)
-        assert result["action"] == "none"
+        assert step()["action"] == "none"
     step(reset=True)
     assert step()["action"] == "none"
 
@@ -41,31 +40,29 @@ def test_busy_activity_and_sleep_do_not_make_up_missed_captures():
     now[0] = 3600
     plan = step()
     assert plan["action"] == "capture"
-    assert step(revision=plan["revision"], count=1)["action"] == "none"
     assert step()["action"] == "none"
 
 
-def test_settings_reset_and_role_session_reject_late_capture():
+def test_settings_reset_and_role_session_restart_sampling():
     now, settings, policy, step = make_policy()
     now[0] = 60
-    plan = step()
+    assert step()["action"] == "capture"
     policy.reset(replace(settings, enabled=False))
-    assert step(revision=plan["revision"], count=1)["action"] == "clear"
+    assert step()["action"] == "clear"
     assert step()["action"] == "none"
     policy.reset(settings)
-    assert step(revision=plan["revision"], count=1)["action"] == "clear"
+    assert step()["action"] == "clear"
     now[0] = 120
     plan = step()
     assert plan["action"] == "capture"
-    assert step(sessionId="role-b", revision=plan["revision"], count=1)["action"] == "clear"
+    assert step(sessionId="role-b")["action"] == "clear"
     assert step(sessionId="role-b")["action"] == "none"
 
 
 def test_settings_change_clears_native_batch_even_if_ui_did_not_receive_settings_event():
     now, settings, policy, step = make_policy()
     now[0] = 60
-    plan = step()
-    step(revision=plan["revision"], count=1)
+    assert step()["action"] == "capture"
     policy.reset(replace(settings, enabled=False))
     assert step()["action"] == "clear"
     now[0] = 3600
@@ -75,12 +72,11 @@ def test_settings_change_clears_native_batch_even_if_ui_did_not_receive_settings
     assert step()["action"] == "none"
 
 
-def test_busy_after_capture_retains_batch_without_submitting():
+def test_busy_after_capture_never_submits():
     now, _, _, step = make_policy()
     now[0] = 60
-    plan = step()
-    step(revision=plan["revision"], count=1)
+    assert step()["action"] == "capture"
     now[0] = 180
-    plan = step()
-    assert step(revision=plan["revision"], count=2, idle=False)["action"] == "none"
+    assert step()["action"] == "capture"
+    assert step(idle=False)["action"] == "none"
     assert step()["action"] == "none"

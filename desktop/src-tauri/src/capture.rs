@@ -401,6 +401,32 @@ impl CaptureManager {
         }
     }
 
+    pub fn capture_host_window(
+        &self,
+        generation_id: &str,
+        id: u32,
+        pid: u32,
+        resolution: &str,
+    ) -> Result<ScreenResourceDescriptor, String> {
+        validate_generation(generation_id)?;
+        if !self.available || !valid_capture_resolution(resolution) {
+            return Err("SCREEN_CAPTURE_REQUEST_INVALID".to_string());
+        }
+        let window = xcap::Window::all()
+            .map_err(|error| crate::runtime_log::diagnostic_error("WINDOW_LIST_FAILED", error))?
+            .into_iter()
+            .find(|window| {
+                window.id().ok() == Some(id)
+                    && window.pid().ok() == Some(pid)
+                    && window.is_minimized().ok() == Some(false)
+            })
+            .ok_or_else(|| "WINDOW_UNAVAILABLE".to_string())?;
+        let image = window.capture_image().map_err(|error| {
+            crate::runtime_log::diagnostic_error("WINDOW_CAPTURE_FAILED", error)
+        })?;
+        self.publish_host_image(generation_id, image, resolution, format!("window-{id}"))
+    }
+
     pub fn capture_host_frame(
         &self,
         generation_id: &str,

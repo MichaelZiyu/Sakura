@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import secrets
 import threading
 from collections.abc import Callable, Mapping, Sequence
@@ -29,6 +30,7 @@ class _Capture:
     owner: tuple[str, str]
     operation_id: str
     session_id: str
+    listing: bool = False
     done: threading.Event = field(default_factory=threading.Event)
     result: dict | None = None
     error: str = ""
@@ -46,8 +48,9 @@ class _Resource:
 class ScreenHost:
     def __init__(self, generation_id: str, *, session_provider: Callable,
                  emit_callback: Callable, resource_consumer: Callable = consume_screen_resource,
-                 commit_scope: Callable | None = None) -> None:
+                 commit_scope: Callable | None = None, export_image: Callable | None = None) -> None:
         self._generation_id = generation_id
+        self._export_image = export_image
         self._session_provider = session_provider
         self._emit = emit_callback
         self._consume = resource_consumer
@@ -75,9 +78,37 @@ class ScreenHost:
         if self._closed or epoch != self._session_epoch:
             raise ScreenHostError("SCREEN_SESSION_STALE")
 
+    def windows(self, session_id: str) -> dict:
+        owner = caller_identity()
+        epoch = self._session_snapshot(session_id)
+        key = "windows-" + secrets.token_hex(16)
+        pending = _Capture(owner, key, session_id, listing=True)
+        with self._lock:
+            self._check_epoch(epoch)
+            self._commit_scope(owner, lambda: self._pending.__setitem__(key, pending))
+        try:
+            self._emit("host.screen.capture", {"requestId": key, "sessionId": session_id, "query": "windows"})
+            if not pending.done.wait(3):
+                raise ScreenHostError("WINDOW_LIST_TIMEOUT")
+            if pending.error:
+                raise ScreenHostError(pending.error)
+            self._session_snapshot(session_id)
+            return pending.result
+        finally:
+            with self._lock:
+                self._pending.pop(key, None)
+
+    def take_image(self, session_id: str, resource_id: str) -> dict:
+        owner = caller_identity()
+        image, = self.take_resources(owner, session_id, [resource_id])
+        data = base64.b64decode(image.data_url.split(",", 1)[1], validate=True)
+        return self._commit_scope(owner, lambda: self._export_image(owner[0], data))
+
     def capture(self, request: Mapping) -> dict:
         owner = caller_identity()
-        if (not isinstance(request, Mapping) or set(request) != {"operationId", "sessionId", "resolution"}
+        if (not isinstance(request, Mapping) or set(request) - {"window"} != {"operationId", "sessionId", "resolution"}
+                or ("window" in request and (not isinstance(request["window"], list) or len(request["window"]) != 2
+                    or any(type(n) is not int or not 0 <= n < 2**32 for n in request["window"])))
                 or not isinstance(request.get("operationId"), str) or not 1 <= len(request["operationId"]) <= 128
                 or request.get("resolution") not in _RESOLUTIONS):
             raise ScreenHostError("SCREEN_CAPTURE_REQUEST_INVALID")
@@ -101,7 +132,7 @@ class ScreenHost:
                 raise ScreenHostError("SCREEN_CANCELLATION_LIMIT")
             if key in self._operations:
                 raise ScreenHostError("SCREEN_OPERATION_EXISTS")
-            if any(item.owner == owner for item in self._pending.values()):
+            if any(item.owner == owner and not item.listing for item in self._pending.values()):
                 raise ScreenHostError("SCREEN_CAPTURE_BUSY")
             if sum(item.owner == owner for item in self._operations.values()) >= _RESOURCE_LIMIT:
                 raise ScreenHostError("SCREEN_RESOURCE_LIMIT")
@@ -114,7 +145,8 @@ class ScreenHost:
                 if self._pending.get(request_id) is not pending:
                     raise ScreenHostError("SCREEN_CAPTURE_CANCELLED")
                 self._emit("host.screen.capture", {"requestId": request_id, "sessionId": session_id,
-                                                    "resolution": request["resolution"]})
+                                                    "resolution": request["resolution"],
+                                                    **({"window": request["window"]} if "window" in request else {})})
             pending.done.wait()
             if pending.error:
                 raise ScreenHostError(pending.error, pending.diagnostic)
@@ -165,6 +197,11 @@ class ScreenHost:
                 self._check_epoch(epoch)
                 if payload.get("sessionId") != pending.session_id:
                     raise ScreenHostError("SCREEN_SESSION_STALE")
+                if pending.listing:
+                    if not isinstance(payload.get("windows"), list):
+                        raise ScreenHostError(failure or "WINDOW_LIST_FAILED")
+                    pending.result = {"windows": payload["windows"]}
+                    return {"accepted": True}
                 if failure:
                     raise ScreenHostError(failure)
                 owned = [item for item in self._resources.values() if item.owner == pending.owner]

@@ -2,7 +2,7 @@
 
 目标行为与重置规则统一维护在[时间感知与环境观察](../../specs/time-perception.md)。本计划跟踪实现顺序和验收结果。
 
-## 现状与入口
+## 开工时的现状与入口
 
 - [屏幕感知策略](../../../plugins/builtin/sakura_screen_awareness/policy.py)目前同时调度采样与搭话。复用[截图宿主](../../../app/core_host/screen_host.py)和视觉摘要，避免新旧策略各唤醒一次。
 - [Codex 插件](../../../plugins/builtin/sakura_model_codex/plugin.py)声明仅文本、无工具，[请求转换](../../../plugins/builtin/sakura_model_codex/transport.py)会拒绝图片与工具。[固定版本](../../../plugins/builtin/sakura_model_codex/requirements.txt)的 SDK 提供 ImageInput 和 LocalImageInput，尚未验证实际模型请求。
@@ -10,15 +10,15 @@
 - [统一会话边界](../../adr/single-chat-boundary.md)规定各入口共享当前角色历史和取消规则。核对 [Assistant 上下文与工具循环](../../../plugins/builtin/sakura_assistant/sakura_assistant/agent/runtime.py)及[回复播放](../../../desktop/frontend/pet/reply-playback.js)。
 - [主动搭话规格](../../specs/screen-awareness.md#主动搭话的体验)允许 Core 接收无发言结果，但默认 [回复协议](../../../plugins/builtin/sakura_assistant/sakura_assistant/llm/reply_schema.py)要求至少一段。设计显式沉默时同步检查[格式修复](../../../plugins/builtin/sakura_assistant/sakura_assistant/llm/chat_reply.py)和[协议测试](../../../tests/unit/test_reply_prompt_contract.py)。
 
-## 进度与下一步
+## 实施进度
 
 - [x] 整理需求，确认计时单位、单一期待、沉默和重置规则。
 - [x] 区分用户触发与被动环境事件，确认按需观察、可选定时采样和短期摘要策略。
-- [ ] 确认具体交互和插件事件清单、空闲概率曲线、判定间隔、观察授权范围和摘要保留期限。
+- [x] 确认具体交互和插件事件清单、空闲概率曲线、判定间隔、观察授权范围和摘要保留期限。
 - [x] 核对现有事件订阅、推理、播放结束和取消路径，确定复用边界、沉默表示及无语音时的完成信号。
 - [x] 实现回复协议、观察者订阅、计时和生命周期清理。
-- [ ] 接入环境上下文并同步规格。
-- [ ] 接入环境事件和只读观察工具，协调旧采样策略与自主活动。分别验证 Codex 图像输入和 Sakura 工具往返，再按实际能力更新声明、使用指南、隐私说明和官网摘要。
+- [x] 接入环境上下文并同步规格。
+- [x] 接入环境事件和只读观察工具，协调旧采样策略与自主活动。分别验证 Codex 图像输入和 Sakura 工具往返，再按实际能力更新声明、使用指南、隐私说明和官网摘要。
 
 ## 验收与验证
 
@@ -40,3 +40,11 @@
 - Core 集成及回复协议 46 项、桌宠展示 27 项通过。Windows 沙箱临时路径超过 MAX_PATH 且禁止硬链接，Core 集成使用系统临时目录在沙箱外运行。屏幕宿主和策略使用可控随机源。Windows 计时用 QueryUnbiasedInterruptTime 排除睡眠，其他平台使用单调时钟。
 
 - 屏幕策略、宿主及计时 45 项通过，架构检查通过。
+
+- 窗口和按需截图各自授权，终端只读指定 JSONL 会话授权后的新增记录。保留两小时、最近 32 条摘要和最后 4096 字符终端输出。环境轮询与等待计时分线程，窗口列表只取元数据，窗口图按 id 和 pid 定位，图片由宿主单次转为工具 Artifact。
+- Cargo capture:: 通过 9 项，另行使用 --ignored 执行 Windows 真实显示器全屏和区域采集，通过。环境端到端验证通过。
+
+- 真实插件与本地模型夹具的 test_environment_round_trip 覆盖外部输入、沉默等待到期、按需截图、静默写入视觉摘要和模拟空闲到期。三种入口均核对工具与文字环境信息。未向在线服务发送桌面或终端内容。桌宠入口浏览器旅程使用隔离 Edge 通过。
+- 组合回归 194 项通过、2 项在线测试按默认设置跳过（已独立实测），1 项阻塞读取取消测试在本地服务收到请求前超过 3 秒。原断言不变，单独复核取消、关机和 EOF 三个阻塞读取场景全部通过。
+
+- 会话代次变化清除旧计时和环境缓存。窗口采集与截图按同一宿主授权单次消费。宿主、屏幕与计时回归 52 项，前端聊天、播放与互动 69 项通过。更新后的环境旅程、启动与退出 9 项，最终聊天提交、图片和环境复核 5 项通过。

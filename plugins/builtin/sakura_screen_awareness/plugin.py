@@ -4,11 +4,13 @@ import threading
 from random import random
 
 try:
+    from .environment import Environment
     from .policy import ScreenAwarenessPolicy
     from .prompts import expired, autonomous
     from .timing import TurnTimer, awake_time
     from .settings import ScreenAwarenessSettings, settings_descriptor
 except ImportError:
+    from environment import Environment
     from policy import ScreenAwarenessPolicy
     from prompts import expired, autonomous
     from timing import TurnTimer, awake_time
@@ -24,11 +26,13 @@ class ScreenAwarenessRuntime:
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._worker = None
+        self.environment = None
         self._timer = TurnTimer(clock, draw)
         self._events = []
         self._wake = threading.Event()
         self._epoch = 0
         self._resources = []
+        self._session_epoch = None
         self._activity = None
         self._interaction = None
         self._operation = None
@@ -44,14 +48,18 @@ class ScreenAwarenessRuntime:
         self._worker.start()
 
     def _run(self):
-        while not self._stop.is_set():
+        while True:
             self._wake.clear()
+            if self._stop.is_set():
+                return
             try:
                 self.tick()
             except Exception as error:
                 self._clear()
                 self._log("warning", "查看屏幕内容时出错了",
                           fields={"event": "screen.awareness.failed", "reason_code": getattr(error, "code", "SCREEN_AWARENESS_FAILED")})
+                self._wake.wait(10)
+                continue
             self._wake.wait(max(0, min(10, self._timer.remaining(self._settings))))
 
     def _log(self, severity, message, *, facts=None, fields=None):
@@ -72,6 +80,8 @@ class ScreenAwarenessRuntime:
             was_enabled = self._settings.enabled
             self._settings = settings
             self._timer.checks = 0
+        if self.environment:
+            self.environment.configure(settings)
         self._wake.set()
         count = self._clear(cancel=True)
         if was_enabled != settings.enabled:
@@ -113,6 +123,12 @@ class ScreenAwarenessRuntime:
         with self._lock:
             if self._stop.is_set():
                 return
+            session_epoch = facts.get("sessionEpoch", 0)
+            if self._session_epoch is not None and self._session_epoch != session_epoch:
+                self._timer.reset()
+                self._epoch += 1
+                self._policy.reset(self._settings)
+            self._session_epoch = session_epoch
             self._timer.observe(facts, events)
             activity = self._activity != facts["activityRevision"]
             self._activity = facts["activityRevision"]
@@ -177,7 +193,7 @@ class ScreenAwarenessRuntime:
                 resources = list(self._resources)
             try:
                 result = self._chat.submit({"sessionId": facts["sessionId"], "message": message, "resources": resources,
-                                            "interactionRevision": facts.get("interactionRevision", 0)})
+                                            "sessionEpoch": session_epoch, "interactionRevision": facts.get("interactionRevision", 0)})
                 if result.get("accepted"):
                     with self._lock:
                         stale = epoch != self._epoch or self._stop.is_set()
@@ -212,10 +228,18 @@ class ScreenAwarenessPlugin:
     def setup(self, context):
         from sakura_screen import ScreenClient
 
-        screen = ScreenClient(context.get("sakura.host.screen"))
+        host = context.get("sakura.host.screen")
+        screen = ScreenClient(host)
         context.effect(screen.close)
         runtime = ScreenAwarenessRuntime(screen, context.get("sakura.host.chat"),
                                          context.config, logger=context.get("sakura.host.logging"))
+        environment = Environment(context.get("sakura.host.chat"), screen, host, context.get("sakura.host.tools"))
+        runtime.environment = environment
+        environment.configure(ScreenAwarenessSettings.parse(context.config.get()))
+        context.get("sakura.host.context").register(
+            {"providerId": "recent_environment", "description": "近期环境观察", "order": 80, "enabled": True},
+            environment.context)
+        context.effect(environment.close)
         context.effect(runtime.close)
         context.config.on_change(runtime.apply_settings)
         context.get("sakura.host.settings").register(settings_descriptor(), load=runtime.load_settings, save=runtime.save_settings)
@@ -223,4 +247,5 @@ class ScreenAwarenessPlugin:
         for kind, topic in (("state", "state.changed"), ("ready", "reply.ready"),
                             ("completed", "presentation.completed"), ("cancelled", "presentation.cancelled")):
             context.on("sakura.host.chat." + topic, lambda event, key=kind: runtime.notify(key, event))
+        environment.start()
         runtime.start()

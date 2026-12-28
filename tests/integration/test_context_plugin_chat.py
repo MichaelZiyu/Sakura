@@ -220,6 +220,15 @@ def chat(tmp_path: Path, request: pytest.FixtureRequest, monkeypatch, assistant_
     # Match desktop new-user initialization; this fixture has no legacy plugins.
     (user / "config").mkdir()
     _write_plugin(distribution)
+    awareness = request.node.name == "test_environment_round_trip"
+    if awareness:
+        from app.storage.paths import StoragePaths
+        source = Path(__file__).resolve().parents[2] / "plugins/builtin/sakura_screen_awareness"
+        shutil.copytree(source, distribution / "plugins/builtin" / source.name, ignore=shutil.ignore_patterns("__pycache__"))
+        config = StoragePaths(user).plugin_data_for("sakura.screen_awareness") / "config.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({"enabled": False, "onDemand": True, "windows": True,
+                                      "terminal": str(tmp_path / "session.jsonl")}), encoding="utf8")
     if "hook_chat" in request.fixturenames:
         _write_hook_plugin(distribution)
     shutil.copytree(Path(__file__).resolve().parents[2] / "plugins" / "builtin" / "sakura_assistant", distribution / "plugins" / "builtin" / "sakura_assistant", ignore=shutil.ignore_patterns("__pycache__"))
@@ -250,6 +259,16 @@ def chat(tmp_path: Path, request: pytest.FixtureRequest, monkeypatch, assistant_
             response_message = {"role": "assistant", "content": content}
             if any(message.get("content") in ("invoke image fixture", "invoke expired fixture") for message in requests[-1]["messages"]) and not any(message.get("role") == "tool" for message in requests[-1]["messages"]):
                 response_message = {"role": "assistant", "content": None, "tool_calls": [{"id": "call-image", "type": "function", "function": {"name": "fixture_image", "arguments": "{}"}}]}
+            if awareness:
+                if len(requests) == 1:
+                    response_message["content"] = json.dumps({"segments": [], "silent": True,
+                        "expectation": {"description": "等测试回答", "duration": 60}})
+                elif len(requests) == 2:
+                    response_message = {"role": "assistant", "content": None, "tool_calls": [
+                        {"id": "call-screen", "type": "function", "function": {"name": "capture_screen", "arguments": "{}"}}]}
+                elif len(requests) == 3:
+                    response_message["content"] = json.dumps({"segments": [], "silent": True,
+                        "visual_observation": {"summary": "blue square", "confidence": 1}})
             body = json.dumps({"choices": [{"message": response_message}]}, ensure_ascii=False).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -298,6 +317,9 @@ def chat(tmp_path: Path, request: pytest.FixtureRequest, monkeypatch, assistant_
         assert application.wait_until_bound(timeout=5)
         snapshot = application.public_snapshot()
         expected_plugins = {PLUGIN_ID: "active", "sakura.assistant.default": "active", "sakura.model.openai_compatible": "active"}
+        if awareness:
+            expected_plugins["sakura.screen_awareness"] = "active"
+            application.bind_chat_boundary(boundary)
         if "hook_chat" in request.fixturenames:
             expected_plugins["fixture.hooks"] = "active"
         assert {item["pluginId"]: item["state"] for item in snapshot["plugins"]} == expected_plugins, snapshot
@@ -617,3 +639,61 @@ def test_hooks_transfer_large_values_across_processes_and_release_artifacts(hook
             "length": 400002, "suffix": "完整", "language": "zh",
         }
     assert hook_chat.application._host_services.artifact_count == 0
+
+
+def test_environment_round_trip(chat, tmp_path):
+    import time
+    from app.plugin_sdk.sakura_assistant_contract import ScreenObservation
+    host = chat.application
+    session = host.chat.current()["sessionId"]
+    ready = threading.Event()
+
+    def emit(name, payload):
+        if payload.get("query") == "windows":
+            host.screen.complete({**payload, "windows": [
+                {"id": 1, "pid": 2, "active": True, "app": "editor", "title": "demo.txt"}]})
+            ready.set()
+        else:
+            host.screen.complete({**payload, "resource": {"test": True}})
+
+    host.screen._emit = emit
+    host.screen._consume = lambda *_args, **_kw: ScreenObservation(
+        data_url="data:image/jpeg;base64,AAAA", width=1, height=1,
+        captured_at=datetime.now().astimezone().isoformat(), screen_name="fixture")
+    host.chat.set_ui_state({"sessionId": session, "idle": True, "activityRevision": 0})
+    assert ready.wait(7)
+    (tmp_path / "session.jsonl").write_text(json.dumps({"summary": "build failed", "output": "private log"}) + "\n")
+    terminal = chat.send("first-wait", "Test environment")
+    assert terminal["payload"]["reply"]["segments"] == []
+    deadline = time.monotonic() + 10
+    while (len(chat.requests) < 3 or not host.chat.current()["idle"]) and time.monotonic() < deadline:
+        time.sleep(.05)
+    assert len(chat.requests) == 3, [e["name"] for e in chat.events]
+    for payload in chat.requests[:2]:
+        tools = {item["function"]["name"] for item in payload["tools"]}
+        assert {"capture_screen", "capture_window", "read_terminal_output", "fixture_image"} <= tools
+        text = json.dumps(payload["messages"], ensure_ascii=False)
+        assert "build failed" in text and "private log" not in text and "demo.txt" in text
+    assert "等测试回答" in json.dumps(chat.requests[1], ensure_ascii=False)
+    assert "data:image/jpeg" in json.dumps(chat.requests[2])
+    assert host._host_services.artifact_count == 0
+    assert not any(e.kind == TimelineKind.ASSISTANT for e in chat.timeline.read_all("fixture"))
+    # Drive a deterministic idle deadline through the same live plugin scope.
+    from plugins.builtin.sakura_screen_awareness.plugin import ScreenAwarenessRuntime
+    scope = host._manager._records["sakura.screen_awareness"].process._context
+    now = [0]
+    runtime = ScreenAwarenessRuntime(None, scope.get("sakura.host.chat"),
+        SimpleNamespace(get=lambda: {"enabled": False}), clock=lambda: now[0], draw=lambda: 0)
+    runtime.tick()
+    now[0] = 1800
+    runtime.tick()
+    deadline = time.monotonic() + 10
+    while (len(chat.requests) < 4 or not host.chat.current()["idle"]) and time.monotonic() < deadline:
+        time.sleep(.05)
+    runtime.close()
+    assert len(chat.requests) == 4
+    assert "空闲 1800 秒" in json.dumps(chat.requests[-1], ensure_ascii=False)
+    assert "build failed" in json.dumps(chat.requests[-1])
+    assert {tool["function"]["name"] for tool in chat.requests[-1]["tools"]} == tools
+    assert "blue square" in json.dumps(chat.requests[-1])
+    assert "data:image" not in json.dumps(chat.requests[-1])

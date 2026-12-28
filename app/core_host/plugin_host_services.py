@@ -355,9 +355,12 @@ class _ArtifactsHostService:
             return artifact
 
     def create_json(self, plugin_id, value):
-        allocation = self._store.allocate(plugin_id, {"mediaType": "application/json", "suffix": ".json"})
+        return self.create_bytes(plugin_id, json.dumps(value, ensure_ascii=False).encode(), "application/json", ".json")
+
+    def create_bytes(self, plugin_id, data, media_type, suffix):
+        allocation = self._store.allocate(plugin_id, {"mediaType": media_type, "suffix": suffix})
         try:
-            Path(allocation["path"]).write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+            Path(allocation["path"]).write_bytes(data)
             return self._store.commit(plugin_id, allocation["artifactId"])
         except BaseException:
             self._store.release(plugin_id, allocation["artifactId"])
@@ -2036,6 +2039,9 @@ class PluginHostServices:
         """Core-only lookup; this method is never routed through host.call."""
 
         return self._artifacts.resolve_committed(artifact_id)
+
+    def create_screen_artifact(self, plugin_id, data):
+        return self._artifacts.create_bytes(plugin_id, data, "image/jpeg", ".jpg")
 
     def create_json_artifact(self, plugin_id, value):
         return self._artifacts.create_json(plugin_id, value)

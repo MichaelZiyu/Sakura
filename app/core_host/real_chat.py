@@ -340,6 +340,8 @@ class RealChatBoundary:
             if execution.started:
                 raise RealChatRejection("DUPLICATE_CHAT_IDENTITY", "chat identity is already in use")
             execution.started = True
+            turn_session_id = self._screen_session_id
+            turn_revision = self._interaction_revision
             screen_attachment = execution.screen_attachment
             self._changed.notify_all()
 
@@ -504,17 +506,17 @@ class RealChatBoundary:
             execution.cancel.throw_if_cancelled()
             segments = _project_reply(getattr(result, "reply", None))
             semantic_observation_entry = None
-            if (
-                screen_attachment is not None
-                and source_plugin_id is not None
-            ):
+            tool_images = getattr(result, "tool_images", [])
+            if screen_attachment is not None or tool_images:
                 from app.storage.visual_observation import sanitize_timeline_visual_summary
 
                 semantic_observation = sanitize_timeline_visual_summary(
                     getattr(result, "visual_observation", None) or {}
                 )
                 if semantic_observation is not None:
-                    first_observation = screen_attachment.observations[0]
+                    attached = screen_attachment.observations if screen_attachment else ()
+                    captured_at = attached[0].captured_at if attached else tool_images[0]["capturedAt"]
+                    source = tool_images[0]["source"] if tool_images else ("定时截图" if source_plugin_id else "手动附件")
                     semantic_observation_entry = NewTimelineEntry(
                         entry_id=uuid.uuid4().hex,
                         turn_id=turn_id,
@@ -523,11 +525,11 @@ class RealChatBoundary:
                         origin="host",
                         created_at=_now_iso(),
                         payload={
-                            "text": semantic_observation["text"],
-                            "sourcePluginId": source_plugin_id,
+                            "text": f"[{source}] {semantic_observation['text']}",
+                            **({"sourcePluginId": source_plugin_id} if source_plugin_id else {}),
                             "visual": {
-                                "imageCount": len(screen_attachment.observations),
-                                "capturedAt": str(getattr(first_observation, "captured_at")),
+                                "imageCount": len(attached) + len(tool_images),
+                                "capturedAt": str(captured_at),
                                 "analysisStatus": "succeeded",
                                 "confidence": semantic_observation["confidence"],
                                 "sensitiveRedacted": semantic_observation[
@@ -665,7 +667,7 @@ class RealChatBoundary:
                 if plugin_application is not None and not is_update_event:
                     try:
                         plugin_application.emit_event("sakura.host.chat.reply.ready", {
-                            "sessionId": self._screen_session_id, "interactionRevision": self._interaction_revision,
+                            "sessionId": turn_session_id, "interactionRevision": turn_revision,
                             "operationId": operation_id, "hasSpeech": bool(segments) and emit is not None,
                             "expectation": getattr(result.reply, "expectation", None),
                         })

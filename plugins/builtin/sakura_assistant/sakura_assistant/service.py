@@ -57,6 +57,7 @@ class Operation:
 
 class RemoteTools(ToolRegistry):
     def __init__(self, context, operation):
+        self.images = []
         self.remote = context.get("sakura.host.tools")
         self.artifacts = context.get("sakura.host.artifacts")
         self.operation = operation
@@ -100,6 +101,10 @@ class RemoteTools(ToolRegistry):
                 payload = Path(artifact["path"]).read_bytes()
                 if len(payload) != descriptor["byteLength"] or artifact["mediaType"] != descriptor["mediaType"]:
                     raise AssistantError("TOOL_ARTIFACT_INVALID")
+                if result["success"]:
+                    metadata = content["content"]
+                    captured = metadata.get("capturedAt") if isinstance(metadata, dict) else None
+                    self.images.append({"source": name, "capturedAt": captured or datetime.now().astimezone().isoformat()})
                 content = {"content": content["content"], "artifact": {"type": "image",
                     "data": base64.b64encode(payload).decode("ascii"), "mimeType": artifact["mediaType"]}}
             finally:
@@ -384,7 +389,8 @@ class AssistantPlugin:
                         runtime_items=tuple({"kind": "image_input", "width": item.width, "height": item.height, "detail": SCREEN_OBSERVATION_IMAGE_DETAIL} for item in observations))
                     result = runtime.handle_user_message([*history.proactive_messages(), message], cancel_checker=operation.check, progress_callback=progress)
                 operation.check()
-                payload = {"reply": asdict(result.reply), "actions": [asdict(action) for action in result.actions], "visual_observation": result.visual_observation}
+                payload = {"reply": asdict(result.reply), "actions": [asdict(action) for action in result.actions], "visual_observation": result.visual_observation,
+                           "toolImages": runtime.tools.images}
                 operation.output = payload
         except BaseException as error:
             operation.error = error
