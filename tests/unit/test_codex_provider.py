@@ -38,7 +38,7 @@ def test_codex_requires_successful_generation_for_exact_draft(monkeypatch):
                                                           "effort": "", "efforts": {}})
     assert service.catalog() == []
     active = profiles({"enabled": True, "model": "example"})
-    assert active.catalog()[0]["models"][0]["supportsTools"] is False
+    assert active.catalog()[0]["models"][0]["supportsTools"] is True
     assert active.resolve("local", "example") == {"model": "example", "effort": ""}
     with pytest.raises(ModelError):
         active.resolve("local", "other")
@@ -98,8 +98,8 @@ def test_codex_cancel_stops_worker_and_does_not_verify(monkeypatch):
         service.save(draft)
 
 
-def test_codex_translates_roles_history_schema_and_rejects_images():
-    instructions, text, schema = transport.prompt({
+def test_codex_translates_roles_history_schema_and_images():
+    instructions, text, schema, images = transport.prompt({
         "messages": [{"role": "system", "content": "角色设定"},
                      {"role": "assistant", "content": "上一轮"},
                      {"role": "user", "content": [{"type": "text", "text": "你好"}]}],
@@ -110,8 +110,14 @@ def test_codex_translates_roles_history_schema_and_rejects_images():
     assert schema == {"type": "object"}
     with pytest.raises(ModelError, match="文本"):
         transport.prompt({"messages": [{"role": "user", "content": [{"type": "image_url"}]}]})
+    assert not images
+    request = {"tools": [{"name": "example"}], "messages": [{"role": "user", "content": [
+        {"type": "image", "dataUrl": "data:image/png;base64,AAAA"}]}]}
+    _, text, schema, images = transport.prompt(request)
+    assert images == ["data:image/png;base64,AAAA"] and "base64" not in text
+    assert schema["properties"]["tool"]["enum"] == ["", "example"]
     with pytest.raises(ModelError, match="工具"):
-        transport.prompt({"tools": [{"name": "example"}]})
+        transport.decode('{"tool":"unknown","arguments":"{}"}', request)
     with pytest.raises(OperationCancelled):
         transport.execute({}, {}, cancel_checker=Mock(side_effect=OperationCancelled), progress=Mock())
 
@@ -130,3 +136,43 @@ def test_codex_login_only_opens_official_browser_page(monkeypatch):
         asyncio.run(transport.login(client))
     assert browser.call_count == 1
     handle.cancel.assert_awaited_once()
+
+@pytest.mark.parametrize("mode", ["image", "tools"])
+def test_codex_live(mode, monkeypatch):
+    import base64
+    import io
+    import json
+    import os
+    import uuid
+    from pathlib import Path
+    model = os.getenv("SAKURA_TEST_CODEX_MODEL")
+    if not model:
+        pytest.skip("explicit live Codex opt-in required")
+    monkeypatch.syspath_prepend(str(Path("plugins/dependencies/sakura.model.codex").resolve()))
+
+    def generate(request):
+        return transport.execute({"model": model}, request, cancel_checker=lambda: None, progress=None)["message"]
+
+    if mode == "image":
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new("RGB", (256, 256), "blue").save(buf, "PNG")
+        response = generate({"messages": [{"role": "user", "content": [
+            {"type": "text", "text": "Name the color in English lowercase."},
+            {"type": "image", "dataUrl": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()}]}],
+            "responseFormat": {"type": "json_schema", "json_schema": {"schema": {
+                "type": "object", "properties": {"color": {"type": "string"}},
+                "required": ["color"], "additionalProperties": False}}}})
+        assert json.loads(response["content"]) == {"color": "blue"}
+        return
+    from app.plugin_sdk.sakura_tools import Tool, ToolRegistry
+    secret = uuid.uuid4().hex
+    registry = ToolRegistry([Tool("read_sample", "Get the sample value", handler=lambda _: secret)])
+    request = {"messages": [{"role": "user", "content": "Call read_sample then reply only with its exact value."}],
+               "tools": [t["function"] for t in registry.describe_openai_tools()]}
+    response = generate(request)
+    call, = response["toolCalls"]
+    result = registry.execute(call["name"], json.loads(call["arguments"]))
+    assert result.success
+    request["messages"].extend([response, {"role": "tool", "toolCallId": call["id"], "content": result.content}])
+    assert generate(request)["content"].strip() == secret

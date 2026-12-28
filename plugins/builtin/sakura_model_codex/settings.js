@@ -50,7 +50,7 @@ export function mount(context) {
   actions.append(login, list, test, stop);
   const status = node("p", "hint");
   status.setAttribute("role", "status");
-  panel.append(node("p", "hint", "复用本机 Codex 登录。首次登录会打开浏览器并立即生效。仅支持文本，测试会消耗少量额度。"),
+  panel.append(node("p", "hint", "复用本机 Codex 登录。首次登录会打开浏览器并立即生效。图片会发送给所选模型，工具由 Sakura 执行。测试会消耗少量额度。"),
     choiceRow, row, effortRow, actions, status);
   panel.style.marginTop = "8px";
   row.style.marginTop = choiceRow.style.marginTop = status.style.marginTop = "8px";
@@ -179,7 +179,7 @@ export function mount(context) {
       const ready = draft().enabled && verified && draft().model.trim() === verified;
       return { modelCatalog: [{ serviceKey: "sakura.model.codex", label: "Codex SDK",
         profiles: ready ? [{ profileId: "local", label: "Codex SDK",
-          models: [{ modelId: verified, label: verified }] }] : [] }] };
+          models: [{ modelId: verified, label: verified, supportsTools: true, inputModalities: ["text", "image"] }] }] : [] }] };
     },
   };
 }

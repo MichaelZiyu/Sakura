@@ -57,13 +57,13 @@ class Profiles:
             return []
         model = self.active["model"]
         return [{"profileId": PROFILE, "label": "Codex SDK",
-                 "models": [{"modelId": model, "label": model, "supportsTools": False, "inputModalities": ["text"]}]}]
+                 "models": [{"modelId": model, "label": model, "supportsTools": True, "inputModalities": ["text", "image"]}]}]
 
     def describe(self, profile_id, model_id):
         if not self.active["enabled"] or profile_id != PROFILE or model_id != self.active["model"]:
             raise ModelError("MODEL_REFERENCE_INVALID", "请在模型页开启并配置 Codex SDK。")
         return {"contextWindowTokens": 32768, "contextWindowSource": "fallback",
-                "inputModalities": ["text"], "supportsTools": False}
+                "inputModalities": ["text", "image"], "supportsTools": True}
 
     def resolve(self, profile_id, model_id):
         self.describe(profile_id, model_id)
