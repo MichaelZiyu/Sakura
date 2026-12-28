@@ -123,4 +123,4 @@ X11 的高斯模糊只覆盖输入栏。采样前先把输入栏自身清成透�
 | 完全透明形态仍有输入框 | 透明处穿透，输入框和菜单仍可使用 |
 | 用户选择液态玻璃但平台不支持 | 保留偏好，明确显示当前纯色及限制，正常聊天不受影响 |
 
-主要入口：[回复展示](../../desktop/frontend/app.js)、[气泡与输入栏](../../desktop/frontend/pet/adaptive-control-surface.js)、[渲染宿主](../../desktop/frontend/pet/renderer-host.js)、[布局控制](../../desktop/frontend/pet/layout-controller.js)、[原生几何](../../desktop/src-tauri/src/window_geometry.rs)、[命中交互](../../desktop/src-tauri/src/window_interaction.rs)与[材质入口](../../desktop/src-tauri/src/input_visual_effect.rs)。相关决策见[原生窗口表面](../adr/native-window-surface.md)。
+主要入口：[回复展示](../../desktop/frontend/pet/reply-playback.js)、[气泡与输入栏](../../desktop/frontend/pet/adaptive-control-surface.js)、[渲染宿主](../../desktop/frontend/pet/renderer-host.js)、[布局控制](../../desktop/frontend/pet/layout-controller.js)、[原生几何](../../desktop/src-tauri/src/window_geometry.rs)、[命中交互](../../desktop/src-tauri/src/window_interaction.rs)与[材质入口](../../desktop/src-tauri/src/input_visual_effect.rs)。相关决策见[原生窗口表面](../adr/native-window-surface.md)。

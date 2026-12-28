@@ -202,10 +202,15 @@
       "description": "验证插件页面贡献、窗口草稿和真实浏览器模型发现与统一保存",
       "cases": ["settings-contributions-python", "settings-contributions-frontend", "settings-contributions-browser"]
     },
+    "journey-pet-entry": {
+      "description": "从真实桌面入口验证桌宠启动、对话与角色重绑",
+      "cases": ["pet-entry-browser-journey"]
+    },
     "journey-visuals-browser": {
       "description": "验证设置形态选择、工坊编辑与真实插件播放",
       "cases": [
         "visual-plugin-browser-journey",
+        "pet-entry-browser-journey",
         "portrait-renderer-browser-journey",
         "settings-visuals-browser-journey",
         "settings-controls-browser-journey",
@@ -1280,6 +1285,13 @@
       "description": "验证形态卡片、命名、立绘草稿、添加保存与窄窗口布局",
       "argv": ["{python}", "desktop/frontend/tests/studio-visuals.journey.py"],
       "timeout_seconds": 120,
+      "env": {"PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}
+    },
+    {
+      "id": "pet-entry-browser-journey",
+      "description": "加载桌宠入口并使用隔离桥接验证启动、回复、草稿和释放",
+      "argv": ["{python}", "desktop/frontend/tests/pet-entry.journey.py"],
+      "timeout_seconds": 60,
       "env": {"PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}
     },
     {
