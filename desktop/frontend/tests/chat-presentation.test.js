@@ -622,3 +622,14 @@ test("a character without a ready assistant shows the settled setup state instea
   assert.equal(reducer.current().lifecycle, "setup_required");
   assert.equal(reducer.current().bubbleText, reducer.current().lifecycleHeadline);
 });
+
+test("a silent interactive reply clears the waiting indicator and releases input", () => {
+  const reducer = readyReducer();
+  const event = { generationId: "generation-1", generationNumber: 1, operationId: "op", presentation: "interactive" };
+  reducer.reduce({ ...event, type: "chat.started" });
+  assert.equal(reducer.current().phase, "thinking");
+  reducer.reduce({ ...event, type: "chat.completed", reply: { segments: [] } });
+  assert.equal(reducer.current().phase, "settled");
+  assert.equal(reducer.current().bubbleText, "");
+  assert.equal(reducer.current().canCancel, false);
+});

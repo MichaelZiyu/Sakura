@@ -17,7 +17,7 @@ def make_policy():
     return now, settings, policy, step
 
 
-def test_plugin_collects_ordered_batch_then_submits_after_first_capture_cooldown():
+def test_plugin_collects_ordered_batch_without_waking():
     now, _, _, step = make_policy()
     for count, timestamp in enumerate((60, 120, 180), 1):
         now[0] = timestamp
@@ -26,8 +26,7 @@ def test_plugin_collects_ordered_batch_then_submits_after_first_capture_cooldown
         assert plan["resolution"] == "1080p"
         assert plan["batchLimit"] == 3
         result = step(revision=plan["revision"], count=count)
-        assert result["action"] == ("submit" if count == 3 else "none")
-    assert result["count"] == 3
+        assert result["action"] == "none"
     step(reset=True)
     assert step()["action"] == "none"
 
@@ -84,4 +83,4 @@ def test_busy_after_capture_retains_batch_without_submitting():
     now[0] = 180
     plan = step()
     assert step(revision=plan["revision"], count=2, idle=False)["action"] == "none"
-    assert step()["action"] == "submit"
+    assert step()["action"] == "none"

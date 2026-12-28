@@ -816,7 +816,7 @@ def _should_emit_progress(metadata: dict[str, Any]) -> bool:
 def _reply_has_display_translation(reply: ChatReply) -> bool:
     """最终回复需要中文显示文本，避免兼容模型的纯日语正文漏到中文字幕 UI。"""
 
-    return any(
+    return not reply.segments or any(
         segment.text.strip() and segment.translation.strip()
         for segment in reply.segments
     )

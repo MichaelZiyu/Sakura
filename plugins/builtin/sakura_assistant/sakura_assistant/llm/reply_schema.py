@@ -4,7 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from sakura_structured_output import response_format
 
@@ -30,8 +30,22 @@ class ReplySegment(BaseModel):
         return value if isinstance(value, dict) else None
 
 
+class Expectation(BaseModel):
+    model_config = ConfigDict(strict=True, str_strip_whitespace=True, extra="forbid")
+    description: str = Field(min_length=1, max_length=512)
+    duration: int = Field(gt=0, le=5184000)
+
+
 class ReplyOutput(BaseModel):
-    segments: list[ReplySegment] = Field(min_length=1)
+    segments: list[ReplySegment]
+    silent: bool = Field(default=False, strict=True)
+    expectation: Expectation | None = None
+
+    @model_validator(mode="after")
+    def validate_speech(self):
+        if self.silent == bool(self.segments):
+            raise ValueError("仅 silent=true 时 segments 必须为空")
+        return self
 
 
 class VisualObservation(BaseModel):
@@ -71,5 +85,5 @@ def reply_schema(tones=None, visual=None, *, include_observation=False):
 
 
 def reply_response_format(tones=None, visual=None, *, include_observation=False):
-    # 表现插件的可选字段表示保持原状态，不能为了 strict 模式强制生成动作。
-    return response_format("sakura_reply", reply_schema(tones, visual, include_observation=include_observation), strict=not bool(visual))
+    # 期待、沉默和表现控制均允许省略。
+    return response_format("sakura_reply", reply_schema(tones, visual, include_observation=include_observation), strict=False)

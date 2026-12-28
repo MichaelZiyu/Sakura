@@ -759,6 +759,7 @@ def test_completed_history_notifies_plugins_after_saving_the_reply(tmp_path: Pat
         "message.user",
         "sakura.host.chat.request.started",
         "message.ai",
+        "sakura.host.chat.reply.ready",
         "sakura.host.chat.completed",
         "sakura.host.chat.completed.v2",
     ]
@@ -1437,7 +1438,7 @@ def test_plugin_image_batch_is_multimodal_and_history_safe(
     assert len(attachment["observations"]) == 2
     assert attachment["observations"][0]["data_url"] != attachment["observations"][1]["data_url"]
     stored = TimelineStore(tmp_path / "timeline.sqlite3").read_all("sakura")
-    assert [entry.kind for entry in stored] == ([TimelineKind.OBSERVATION] if empty_reply else [
+    assert [entry.kind for entry in stored] == ([TimelineKind.OBSERVATION] * 2 if empty_reply else [
         TimelineKind.OBSERVATION,
         TimelineKind.OBSERVATION,
         TimelineKind.ASSISTANT,

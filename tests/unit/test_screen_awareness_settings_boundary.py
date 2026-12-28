@@ -15,7 +15,7 @@ def test_partial_save_keeps_disabled_screen_capture_and_other_preferences():
     config = SimpleNamespace(get=lambda: dict(values), update=lambda patch: values.update(patch) or "applied")
     runtime = ScreenAwarenessRuntime(None, None, config)
     assert runtime.save_settings({"cooldownMinutes": 8}) == {"applicationState": "applied"}
-    assert runtime.load_settings() == {"enabled": False, "checkIntervalMinutes": 7,
+    assert runtime.load_settings() == {"autonomous": True, "enabled": False, "checkIntervalMinutes": 7,
                                       "cooldownMinutes": 8, "batchLimit": 4, "resolution": "720p"}
 
 
@@ -29,7 +29,7 @@ def test_legacy_disabled_configuration_is_imported_without_rewriting_yaml(tmp_pa
     target = StoragePaths(tmp_path).plugin_data_for("sakura.screen_awareness") / "config.json"
     values = json.loads(target.read_text(encoding="utf-8"))
     assert ScreenAwarenessSettings.parse(values).values() == {
-        "enabled": False, "checkIntervalMinutes": 7, "cooldownMinutes": 10,
+        "autonomous": True, "enabled": False, "checkIntervalMinutes": 7, "cooldownMinutes": 10,
         "batchLimit": 6, "resolution": "720p",
     }
     values["enabled"] = True

@@ -161,7 +161,7 @@ def test_plugin_disabled_settings_and_close_stop_capture():
     now, captured = [0.0], []
     config = SimpleNamespace(get=lambda: {"enabled": False, "checkIntervalMinutes": 1})
     runtime = ScreenAwarenessRuntime(SimpleNamespace(capture=lambda value: captured.append(value)),
-        SimpleNamespace(current=lambda: {"sessionId": "session", "idle": True, "activityRevision": 0}), config, clock=lambda: now[0])
+        SimpleNamespace(current=lambda: {"sessionId": "session", "idle": True, "activityRevision": 0}), config, draw=lambda: 0, clock=lambda: now[0])
     runtime.tick()
     now[0] = 1000
     runtime.tick()
@@ -180,7 +180,7 @@ def test_plugin_settings_change_during_capture_discards_late_image():
         return {"resourceId": "late-image"}
     runtime = ScreenAwarenessRuntime(SimpleNamespace(capture=capture, release=released.append),
         SimpleNamespace(current=lambda: {"sessionId": "session", "idle": True, "activityRevision": 0}, submit=sent.append),
-        SimpleNamespace(get=lambda: {"checkIntervalMinutes": 1}), clock=lambda: now[0])
+        SimpleNamespace(get=lambda: {"checkIntervalMinutes": 1}), draw=lambda: 0, clock=lambda: now[0])
     runtime.tick()
     now[0] = 60
     worker = threading.Thread(target=runtime.tick)
@@ -198,8 +198,7 @@ def test_plugin_disabling_settings_cancels_accepted_and_inflight_submission(disa
     now, cancelled = [0.0], []
     entered, finish = threading.Event(), threading.Event()
     def submit(request):
-        from plugins.builtin.sakura_screen_awareness.prompts import PROACTIVE_PROMPT
-        assert request["message"] == PROACTIVE_PROMPT
+        assert "空闲 120 秒" in request["message"]
         assert request["resources"]
         entered.set()
         assert finish.wait(3)
@@ -208,7 +207,7 @@ def test_plugin_disabling_settings_cancels_accepted_and_inflight_submission(disa
         SimpleNamespace(capture=lambda _: {"resourceId": "image", "capturedAt": "2026-10-05T00:00:00Z"}, release=lambda _: None),
         SimpleNamespace(current=lambda: {"sessionId": "session", "idle": True, "activityRevision": 0},
                         submit=submit, cancel=lambda operation: cancelled.append(operation)),
-        SimpleNamespace(get=lambda: {"checkIntervalMinutes": 1, "cooldownMinutes": 1}), clock=lambda: now[0])
+        SimpleNamespace(get=lambda: {"checkIntervalMinutes": 1, "cooldownMinutes": 1}), draw=lambda: 0, clock=lambda: now[0])
     runtime.tick()
     now[0] = 60
     runtime.tick()
@@ -234,7 +233,7 @@ def test_manual_interaction_clears_plugin_batch_even_when_cancelled_without_hist
     runtime = ScreenAwarenessRuntime(
         SimpleNamespace(capture=lambda _: {"resourceId": "old-image", "capturedAt": "2026-10-05T00:00:00Z"}, release=released.append),
         SimpleNamespace(current=lambda: {**boundary.current_host_state(), "activityRevision": 0}, submit=sent.append),
-        SimpleNamespace(get=lambda: {"checkIntervalMinutes": 1, "cooldownMinutes": 1}), clock=lambda: now[0])
+        SimpleNamespace(get=lambda: {"checkIntervalMinutes": 1, "cooldownMinutes": 1}), draw=lambda: 0, clock=lambda: now[0])
     runtime.tick()
     now[0] = 60
     runtime.tick()
@@ -390,7 +389,7 @@ def awareness_logs():
     chat = SimpleNamespace(current=lambda: dict(facts), submit=submit, cancel=lambda _: {"accepted": False})
     runtime = ScreenAwarenessRuntime(screen, chat,
         SimpleNamespace(get=lambda: {"checkIntervalMinutes": 1, "cooldownMinutes": 2, "batchLimit": 3}),
-        clock=lambda: now[0], logger=logger)
+        draw=lambda: 0, clock=lambda: now[0], logger=logger)
     register_external_sink(sink)
     try:
         runtime.tick()
@@ -532,3 +531,86 @@ def test_invalid_notification_is_rejected_before_admission(notification):
                     screen_host=None, emit_callback=lambda *_: None)
     with caller(), pytest.raises(RealChatRejection, match="INVALID_CHAT_PAYLOAD"):
         host.submit({"sessionId": "session", "message": "input", "resources": [], "notification": notification})
+
+
+def test_turn_clock_consumes_once_and_ignores_old_callbacks():
+    now, sent = [0.0], []
+    facts = dict(sessionId="A", interactionRevision=1, activityRevision=0, idle=False)
+
+    def submit(request):
+        sent.append(request)
+        return {"accepted": True, "operationId": "next"}
+
+    runtime = ScreenAwarenessRuntime(None, SimpleNamespace(current=facts.copy, submit=submit, cancel=lambda _: None),
+        SimpleNamespace(get=lambda: {"enabled": False}), clock=lambda: now[0], draw=lambda: 0)
+    ready = {**facts, "operationId": "a", "hasSpeech": True,
+             "expectation": {"duration": 300, "description": "等回答"}}
+    runtime.notify("ready", ready)
+    runtime.tick()
+    facts["idle"] = True
+    now[0] = 20
+    runtime.tick()
+    assert not sent
+    runtime.notify("completed", ready)
+    runtime.tick()
+    now[0] = 23
+    runtime.notify("completed", ready)
+    runtime.tick()
+    assert not sent
+    now[0] = 25
+    runtime.tick()
+    runtime.notify("ready", ready)
+    runtime.notify("completed", ready)
+    runtime.tick()
+    assert len(sent) == 1
+    assert all(word in sent[0]["message"] for word in ["300 Tick", "5 秒", "等回答", "没有收到外部输入"])
+    facts["interactionRevision"] += 1
+    renewal = {**ready, **facts, "operationId": "b", "hasSpeech": False,
+               "expectation": {"duration": 600, "description": "再次等待"}}
+    runtime.notify("ready", renewal)
+    runtime.tick()
+    now[0] = 34
+    runtime.tick()
+    assert len(sent) == 1
+    now[0] = 35
+    runtime.tick()
+    assert len(sent) == 2 and "再次等待" in sent[1]["message"]
+    runtime.close()
+
+
+@pytest.mark.parametrize("interrupt", ["reply", "same_time", "switch", "cancel"])
+def test_time_notification_revocation(interrupt):
+    from plugins.builtin.sakura_screen_awareness.timing import TurnTimer
+    from plugins.builtin.sakura_screen_awareness.settings import ScreenAwarenessSettings
+    now = [0]
+    clock = TurnTimer(lambda: now[0], lambda: 0)
+    facts = dict(sessionId="A", interactionRevision=1, idle=True)
+    ready = {**facts, "operationId": "a", "hasSpeech": True,
+             "expectation": {"duration": 300, "description": "等回答"}}
+    clock.observe(facts, [("ready", ready, 0), ("cancelled" if interrupt == "cancel" else "completed", ready, 0)])
+    now[0] = 5 if interrupt == "same_time" else 3
+    if interrupt in ("reply", "same_time"):
+        facts.update(interactionRevision=2, idle=False)
+    if interrupt == "switch":
+        facts.update(sessionId="B")
+    clock.observe(facts, [("completed", ready, now[0])])
+    now[0] = 6
+    assert clock.consume(ScreenAwarenessSettings()) is None
+
+
+def test_autonomy_pauses_while_busy_and_restarts_after_silence():
+    from plugins.builtin.sakura_screen_awareness.timing import TurnTimer
+    from plugins.builtin.sakura_screen_awareness.settings import ScreenAwarenessSettings
+    now = [0]
+    settings = ScreenAwarenessSettings(check_interval_minutes=1, cooldown_minutes=1)
+    clock = TurnTimer(lambda: now[0], lambda: .4)
+    facts = dict(sessionId="A", idle=True)
+    clock.observe(facts, [])
+    now[0] = 120
+    assert clock.consume(settings) is None
+    clock.observe(dict(facts, idle=False), [])
+    now[0] += 600
+    clock.observe(facts, [])
+    now[0] += 60
+    assert clock.consume(settings) == (None, 180)
+    assert clock.remaining(settings) == 120

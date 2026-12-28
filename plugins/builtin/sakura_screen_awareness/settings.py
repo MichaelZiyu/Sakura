@@ -9,6 +9,8 @@ class ScreenAwarenessSettings:
     screen_context_batch_limit: int = 6
     screen_context_resolution: str = "fullscreen"
 
+    autonomous: bool = True
+
     def normalized(self):
         return self
 
@@ -16,7 +18,7 @@ class ScreenAwarenessSettings:
         return self.enabled
 
     def values(self):
-        return {"enabled": self.enabled, "checkIntervalMinutes": self.check_interval_minutes,
+        return {"autonomous": self.autonomous, "enabled": self.enabled, "checkIntervalMinutes": self.check_interval_minutes,
                 "cooldownMinutes": self.cooldown_minutes, "batchLimit": self.screen_context_batch_limit,
                 "resolution": self.screen_context_resolution}
 
@@ -24,7 +26,7 @@ class ScreenAwarenessSettings:
     def parse(cls, values):
         defaults = cls().values()
         settings = {key: values.get(key, value) for key, value in defaults.items()}
-        if type(settings["enabled"]) is not bool:
+        if any(type(settings[k]) is not bool for k in ("enabled", "autonomous")):
             raise ValueError("SCREEN_AWARENESS_SETTINGS_INVALID")
         for key, maximum in (("checkIntervalMinutes", 120), ("cooldownMinutes", 120), ("batchLimit", 20)):
             if type(settings[key]) is not int or not 1 <= settings[key] <= maximum:
@@ -32,17 +34,19 @@ class ScreenAwarenessSettings:
         if settings["resolution"] not in {"fullscreen", "720p", "1080p", "2160p"}:
             raise ValueError("SCREEN_AWARENESS_SETTINGS_INVALID")
         return cls(settings["enabled"], settings["checkIntervalMinutes"], settings["cooldownMinutes"],
-                   settings["batchLimit"], settings["resolution"])
+                   settings["batchLimit"], settings["resolution"], settings["autonomous"])
 
 
 def settings_descriptor():
     return {"sectionId": "screen_awareness", "title": "主动屏幕感知", "order": 50, "presentation": {"component": "form", "alignedUnits": True, "inlineDescriptions": True},
             "fields": [
-                {"key": "enabled", "label": "启用主动屏幕感知", "type": "boolean", "default": True,
-                 "description": "定时截屏，让角色结合屏幕内容主动搭话。"},
-                {"key": "cooldownMinutes", "label": "搭话间隔", "unit": "分钟", "type": "integer", "default": 10, "minimum": 1, "maximum": 120,
-                 "description": "从首张截图开始计时，等待结束后发起主动对话。",
-                 "enabledWhen": {"field": "enabled", "equals": "true"}},
+                {"key": "autonomous", "label": "空闲自主活动", "type": "boolean", "default": True,
+                 "description": "空闲时逐渐提高自主活动概率。关闭后仍可等待用户回应。"},
+                {"key": "enabled", "label": "定时截图", "type": "boolean", "default": True,
+                 "description": "在等待到期或自主活动时附带近期截图，图片将发送给模型。"},
+                {"key": "cooldownMinutes", "label": "自主活动判定间隔", "unit": "分钟", "type": "integer", "default": 10, "minimum": 1, "maximum": 120,
+                 "description": "空闲超过截图间隔后，每隔此时长判定一次。",
+                 "enabledWhen": {"field": "autonomous", "equals": "true"}},
                 {"key": "checkIntervalMinutes", "label": "截图间隔", "unit": "分钟", "type": "integer", "default": 20, "minimum": 1, "maximum": 120,
                  "description": "空闲时候的截图等待时间，也是两次截图的最短间隔。",
                  "enabledWhen": {"field": "enabled", "equals": "true"}},

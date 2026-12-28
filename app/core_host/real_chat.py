@@ -167,6 +167,7 @@ class RealChatBoundary:
         screen_attachment: _ScreenAttachment | None = None,
         expected_character_id: str | None = None,
         expected_session_id: str | None = None,
+        expected_revision: int | None = None,
     ) -> None:
         operation_id = turn.operation_id
         with self._changed:
@@ -176,6 +177,8 @@ class RealChatBoundary:
                 raise RealChatRejection("CHARACTER_SWITCH_IN_PROGRESS", "角色正在切换", retryable=True)
             if self._closed:
                 raise RealChatRejection("GENERATION_INVALIDATED", "chat generation is closing")
+            if expected_revision is not None and expected_revision != self._interaction_revision:
+                raise RealChatRejection("CHAT_ADMISSION_EXPIRED", "互动已变化")
             if expected_session_id is not None and expected_session_id != self._screen_session_id:
                 raise RealChatRejection("CHAT_SESSION_STALE", "角色会话已更新")
             session = self._session_provider()
@@ -476,7 +479,8 @@ class RealChatBoundary:
                 stage = "chat.before_commit"
                 value = run_hook(stage, {"segments": [asdict(segment) for segment in result.reply.segments]},
                                  hook_context, cancel_checker=execution.cancel.throw_if_cancelled)
-                result.reply = ChatReply([ChatSegment(**segment) for segment in value["segments"]])
+                result.reply = ChatReply([ChatSegment(**segment) for segment in value["segments"]],
+                                         getattr(result.reply, "expectation", None))
                 stage = "reply_processing"
             result.reply = apply_visual_reply(result.reply, visual_binding)
             execution.cancel.throw_if_cancelled()
@@ -601,7 +605,7 @@ class RealChatBoundary:
                         "TIMELINE_WRITE_FAILED", "Assistant reply could not be saved", False
                     ) from exc
             else:
-                self._commit_assistant_and_claim(execution, timeline, [])
+                self._commit_assistant_and_claim(execution, timeline, [semantic_observation_entry] if semantic_observation_entry else [])
             terminal = "chat.completed"
             terminal_payload = {
                 "operationId": operation_id,
@@ -658,6 +662,15 @@ class RealChatBoundary:
             log_event("Chat", "对话已结束", finished_attributes, event="chat.finished", severity="info")
         try:
             if resolved_terminal == "chat.completed":
+                if plugin_application is not None and not is_update_event:
+                    try:
+                        plugin_application.emit_event("sakura.host.chat.reply.ready", {
+                            "sessionId": self._screen_session_id, "interactionRevision": self._interaction_revision,
+                            "operationId": operation_id, "hasSpeech": bool(segments) and emit is not None,
+                            "expectation": getattr(result.reply, "expectation", None),
+                        })
+                    except Exception:
+                        logging.getLogger(__name__).warning("回复计时通知未发出", exc_info=True)
                 if plugin_application is not None and completed_fact is not None:
                     legacy_fact = {key: value for key, value in completed_fact.items() if key != "operationId"}
                     for event_name, fact in (
@@ -732,7 +745,8 @@ class RealChatBoundary:
             return {"entryId": entry_id, "characterId": state["characterId"]}
 
     def reserve_plugin_message(self, source_plugin_id: str, session_id: str, message: str,
-                               observations: Sequence[Any] = (), *, history_metadata: Mapping[str, Any] | None = None) -> str:
+                               observations: Sequence[Any] = (), *, history_metadata: Mapping[str, Any] | None = None,
+                               expected_revision: int | None = None) -> str:
         if (not isinstance(source_plugin_id, str) or not source_plugin_id
                 or not isinstance(message, str) or not message.strip() or len(message) > 32768):
             raise RealChatRejection("INVALID_CHAT_PAYLOAD", "主动互动输入无效")
@@ -743,7 +757,7 @@ class RealChatBoundary:
         ) if observations else None)
         self._reserve_turn(ChatTurnInput(operation_id, message.strip(), source_plugin_id=source_plugin_id,
                                          history_metadata=dict(history_metadata or {})),
-                           screen_attachment=attachment, expected_session_id=session_id)
+                           screen_attachment=attachment, expected_session_id=session_id, expected_revision=expected_revision)
         return operation_id
 
     def run_reserved_plugin_message(self, operation_id: str, emit: Callable) -> ChatOutcome:

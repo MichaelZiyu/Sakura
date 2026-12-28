@@ -1,20 +1,22 @@
 from __future__ import annotations
 
 import threading
-from time import monotonic
+from random import random
 
 try:
     from .policy import ScreenAwarenessPolicy
-    from .prompts import PROACTIVE_PROMPT
+    from .prompts import expired, autonomous
+    from .timing import TurnTimer, awake_time
     from .settings import ScreenAwarenessSettings, settings_descriptor
 except ImportError:
     from policy import ScreenAwarenessPolicy
-    from prompts import PROACTIVE_PROMPT
+    from prompts import expired, autonomous
+    from timing import TurnTimer, awake_time
     from settings import ScreenAwarenessSettings, settings_descriptor
 
 
 class ScreenAwarenessRuntime:
-    def __init__(self, screen, chat, config, *, clock=monotonic, logger=None):
+    def __init__(self, screen, chat, config, *, clock=awake_time, logger=None, draw=random):
         self._screen, self._chat, self._config = screen, chat, config
         self._logger = logger
         self._settings = ScreenAwarenessSettings.parse(config.get())
@@ -22,11 +24,20 @@ class ScreenAwarenessRuntime:
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._worker = None
+        self._timer = TurnTimer(clock, draw)
+        self._events = []
+        self._wake = threading.Event()
         self._epoch = 0
         self._resources = []
         self._activity = None
         self._interaction = None
         self._operation = None
+
+    def notify(self, kind, event):
+        if kind != "state":
+            with self._lock:
+                self._events.append((kind, event, self._timer.clock()))
+        self._wake.set()
 
     def start(self):
         self._worker = threading.Thread(target=self._run, name="screen-awareness", daemon=True)
@@ -34,13 +45,14 @@ class ScreenAwarenessRuntime:
 
     def _run(self):
         while not self._stop.is_set():
+            self._wake.clear()
             try:
                 self.tick()
             except Exception as error:
                 self._clear()
                 self._log("warning", "查看屏幕内容时出错了",
                           fields={"event": "screen.awareness.failed", "reason_code": getattr(error, "code", "SCREEN_AWARENESS_FAILED")})
-            self._stop.wait(10)
+            self._wake.wait(max(0, min(10, self._timer.remaining(self._settings))))
 
     def _log(self, severity, message, *, facts=None, fields=None):
         if self._logger is not None:
@@ -59,6 +71,8 @@ class ScreenAwarenessRuntime:
         with self._lock:
             was_enabled = self._settings.enabled
             self._settings = settings
+            self._timer.checks = 0
+        self._wake.set()
         count = self._clear(cancel=True)
         if was_enabled != settings.enabled:
             self._log("info", "已恢复主动看屏幕" if settings.enabled else "已停止主动看屏幕",
@@ -93,10 +107,13 @@ class ScreenAwarenessRuntime:
     def tick(self):
         if self._stop.is_set():
             return
+        with self._lock:
+            events, self._events = self._events, []
         facts = self._chat.current()
         with self._lock:
             if self._stop.is_set():
                 return
+            self._timer.observe(facts, events)
             activity = self._activity != facts["activityRevision"]
             self._activity = facts["activityRevision"]
             interaction = facts.get("interactionRevision", 0)
@@ -144,17 +161,23 @@ class ScreenAwarenessRuntime:
                         fields["screen_note"] = "已替换最早的一张截图"
                     self._log("debug", f"已采集屏幕（{len(self._resources)}/{plan['batchLimit']}）",
                               facts=facts, fields=fields)
-                    plan = self._policy.step({**current, "count": len(self._resources), "revision": plan["revision"]})
             if stale:
                 self._release([resource["resourceId"]])
                 return
-        if plan["action"] == "submit":
+        with self._lock:
+            if self._events or epoch != self._epoch:
+                return
+            due = self._timer.consume(self._settings)
+        if due:
+            expectation, elapsed = due
+            message = expired(expectation) if expectation else autonomous(elapsed)
             with self._lock:
                 if epoch != self._epoch or self._stop.is_set():
                     return
                 resources = list(self._resources)
             try:
-                result = self._chat.submit({"sessionId": facts["sessionId"], "message": PROACTIVE_PROMPT, "resources": resources})
+                result = self._chat.submit({"sessionId": facts["sessionId"], "message": message, "resources": resources,
+                                            "interactionRevision": facts.get("interactionRevision", 0)})
                 if result.get("accepted"):
                     with self._lock:
                         stale = epoch != self._epoch or self._stop.is_set()
@@ -177,6 +200,7 @@ class ScreenAwarenessRuntime:
 
     def close(self):
         self._stop.set()
+        self._wake.set()
         try:
             self._clear(cancel=True)
         finally:
@@ -196,4 +220,7 @@ class ScreenAwarenessPlugin:
         context.config.on_change(runtime.apply_settings)
         context.get("sakura.host.settings").register(settings_descriptor(), load=runtime.load_settings, save=runtime.save_settings)
         context.get("sakura.host.settings").place("screen_awareness", page_id="host:interaction", order=50)
+        for kind, topic in (("state", "state.changed"), ("ready", "reply.ready"),
+                            ("completed", "presentation.completed"), ("cancelled", "presentation.cancelled")):
+            context.on("sakura.host.chat." + topic, lambda event, key=kind: runtime.notify(key, event))
         runtime.start()

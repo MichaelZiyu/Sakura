@@ -164,7 +164,7 @@ class BoundAssistant:
                     raise ValueError("reply collections must be arrays")
                 if any(not isinstance(item, dict) or not isinstance(item.get("text"), str) for item in segments):
                     raise ValueError("reply text must be a string")
-                return SimpleNamespace(reply=ChatReply([ChatSegment(**item) for item in segments]),
+                return SimpleNamespace(reply=ChatReply([ChatSegment(**item) for item in segments], result["reply"].get("expectation")),
                     actions=[SimpleNamespace(**item) for item in actions], visual_observation=result.get("visual_observation"))
             except (KeyError, TypeError, ValueError) as error:
                 raise AssistantFailure({"code": "INVALID_CHAT_REPLY", "message": "Assistant 回复格式无效。", "retryable": False}) from error
@@ -235,7 +235,7 @@ def apply_visual_reply(reply, binding):
             control = {"version": 1, "bindingId": binding.id, "resourceId": binding.resource_id,
                 "deferred": {"control": segment.control, "portrait": segment.portrait, "tone": segment.tone}}
         segments.append(replace(segment, control=control))
-    return ChatReply(segments)
+    return ChatReply(segments, getattr(reply, "expectation", None))
 
 
 @dataclass(frozen=True)

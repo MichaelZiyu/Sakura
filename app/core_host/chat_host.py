@@ -136,7 +136,7 @@ class ChatHost:
     def submit(self, request: Mapping) -> dict:
         owner = caller_identity()
         if (not isinstance(request, Mapping) or not {"sessionId", "message", "resources"} <= set(request)
-                or set(request) - {"sessionId", "message", "resources", "notification"}
+                or set(request) - {"sessionId", "message", "resources", "notification", "interactionRevision"}
                 or not isinstance(request["message"], str) or not request["message"].strip()
                 or len(request["message"]) > 32768 or not isinstance(request["resources"], list)):
             raise RealChatRejection("INVALID_CHAT_PAYLOAD", "主动互动输入无效")
@@ -157,13 +157,16 @@ class ChatHost:
         state = self.current()
         if not state["sessionId"] or state["sessionId"] != request["sessionId"]:
             return {"accepted": False, "reasonCode": "CHAT_SESSION_STALE"}
+        if request.get("interactionRevision", state["interactionRevision"]) != state["interactionRevision"]:
+            return {"accepted": False, "reasonCode": "CHAT_ADMISSION_EXPIRED"}
         if not state["idle"]:
             return {"accepted": False, "reasonCode": "CHAT_BUSY"}
         boundary = self._boundary_provider()
         try:
             observations = self._screen.take_resources(owner, request["sessionId"], request["resources"])
             operation_id = boundary.reserve_plugin_message(owner[0], request["sessionId"], request["message"], observations,
-                                                           history_metadata=history_metadata)
+                                                           history_metadata=history_metadata,
+                                                           expected_revision=request.get("interactionRevision"))
         except (RealChatRejection, ScreenHostError) as error:
             return {"accepted": False, "reasonCode": error.code}
         metadata = {"operationId": operation_id, "sessionId": request["sessionId"],

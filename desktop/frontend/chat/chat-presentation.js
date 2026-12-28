@@ -224,9 +224,9 @@ export function createChatPresentationReducer({ initialMessage, initialMessageTr
       if (event.type === "chat.completed" && (state.phase === "thinking" || state.silentInteraction)) {
         const segments = normalizedSegments(event.reply);
         if (!segments.length) {
-          if (!state.silentInteraction) return result(false);
           state = freezeState({
             ...state,
+            ...(state.silentInteraction ? {} : { phase: "settled", bubbleText: "", subtitleTracks: [] }),
             operationId: null,
             silentInteraction: false,
             canCancel: false,
