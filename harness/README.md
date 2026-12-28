@@ -12,17 +12,20 @@ runtime\python.exe -m harness run <profile>
 runtime\python.exe -m harness run docs
 runtime\python.exe -m harness run architecture
 runtime\python.exe -m harness run journey-plugins
+runtime\python.exe -m harness run journey-pet-entry
 ```
 
 先选择受影响业务的窄测试或 profile；具体文件也可以直接用 pytest、Node 或 Cargo 执行。相关检查通过后，仅在新改动、失败或尚未覆盖的问题出现时扩大范围。`docs` 只检查文档中的本地链接。
 
 Python 测试依赖见 [requirements-dev.txt](../tools/requirements-dev.txt)。完整 Python 套件还会启动 MCP 私有进程，需要在 `plugins/dependencies/sakura.mcp` 准备依赖及就绪标记；命令见 [Test 工作流](../.github/workflows/test.yml) 的 `Prepare private MCP test dependencies` 步骤。新工作树需单独准备该目录。
 
+桌宠入口旅程 `journey-pet-entry` 加载产品页面和真实前端模块，使用模拟 Tauri 桥接和测试渲染器，覆盖首屏、缩放、拖动请求、发送与回复、换角保留草稿和卸载。
+
 需要浏览器的旅程依赖 Playwright，Windows 默认使用已安装的 Edge。真实窗口、音频设备和平台体验需在对应环境验证，模拟桥接通过不代表设备验证通过。
 
 Windows 键盘死锁回归使用隔离用户目录启动真实桌面壳，交错发送按键和焦点消息并检查窗口响应。退出当前 Sakura 并运行 `cargo build --manifest-path desktop/src-tauri/Cargo.toml --locked` 后，执行 `runtime\python.exe -m harness run runtime-v2-windows-keyboard`。
 
-`architecture` 按[架构约定](../docs/development/architecture.md#静态依赖检查)检查 Python 静态导入。修改模块依赖、插件入口或 SDK 时运行。
+`architecture` 按[架构约定](../docs/development/architecture.md#静态依赖检查)检查全仓文件归属、节点命名与包含关系、节点间静态依赖。同一次执行递归检查[节点内部架构](../docs/development/architecture.md#给节点增加内部架构)，按图显示检查结果。先安装 [开发依赖](../tools/requirements-dev.txt)，新增、移动源码或修改模块依赖、插件入口、SDK 时运行。
 
 ## 结果与隔离
 

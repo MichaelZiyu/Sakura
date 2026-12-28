@@ -2,7 +2,7 @@
   "schema_version": 1,
   "profiles": {
     "architecture": {
-      "description": "检查 Python 宿主、SDK 与内置插件的静态导入边界",
+      "description": "检查文件归属、节点命名和有向依赖图",
       "cases": ["architecture-check"]
     },
     "settings-layout": {
@@ -470,7 +470,7 @@
     },
     {
       "id": "architecture-check",
-      "description": "按 architecture.yaml 检查 Python 导入",
+      "description": "按 architecture.yaml 检查节点与有向边",
       "argv": ["{python}", "tools/check_architecture.py"],
       "timeout_seconds": 60,
       "env": {"PYTHONIOENCODING": "utf-8"}

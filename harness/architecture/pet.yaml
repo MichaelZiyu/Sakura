@@ -1,0 +1,99 @@
+# pet 内部的静态依赖。与外部模块的连接由上层的 pet 节点约束。
+nodes:
+  bootstrap: {name: 桌宠装配与窗口生命周期, files: [desktop/frontend/pet/bootstrap.js]}
+  bridge: {name: 原生命令与诊断, files: [desktop/frontend/pet/desktop-bridge.js]}
+  elements: {name: 桌宠界面元素, files: [desktop/frontend/pet/elements.js]}
+  gestures: {name: 设置手势数据解析, files: [desktop/frontend/pet/gesture-payload.js]}
+  controls: {name: 输入与菜单控制器装配, files: [desktop/frontend/pet/pet-controls.js]}
+  frame: {name: 原生窗口与画面同步, files: [desktop/frontend/pet/window-frame.js]}
+  panel-runtime: {name: 面板测量与显隐提交, files: [desktop/frontend/pet/panel-runtime.js]}
+  panel-preview: {name: 布局手势与预览提交, files: [desktop/frontend/pet/panel-preview.js]}
+  portrait: {name: 角色画面切换与命中提交, files: [desktop/frontend/pet/portrait-runtime.js]}
+  portrait-scale: {name: 角色缩放手势, files: [desktop/frontend/pet/portrait-scale.js]}
+  appearance-events: {name: 外观发布协调, files: [desktop/frontend/pet/appearance-events.js]}
+  pointer: {name: 指针分派与拖动, files: [desktop/frontend/pet/pointer-events.js]}
+  character-state: {name: 当前角色与展示状态, files: [desktop/frontend/pet/character-state.js]}
+  character-session: {name: 角色重绑与预览, files: [desktop/frontend/pet/character-session.js]}
+  composer-tools: {name: 草稿与附件工具, files: [desktop/frontend/pet/composer-tools.js]}
+  composer-events: {name: 输入法与发送操作, files: [desktop/frontend/pet/composer-events.js]}
+  voice: {name: 录音与语音会话, files: [desktop/frontend/pet/voice-session.js]}
+  playback: {name: 回复队列与分段播放, files: [desktop/frontend/pet/reply-playback.js]}
+  conversation: {name: 对话与主动互动, files: [desktop/frontend/pet/conversation.js]}
+
+  geometry:
+    name: 窗口布局与交互
+    children: [panel, surface, input, menu, visibility]
+  presentation:
+    name: 角色显示
+    children: [character, renderer, subtitles, subtitle-style]
+
+  layout:
+    name: 窗口布局与提交
+    files: [desktop/frontend/pet/layout.js, desktop/frontend/pet/layout-controller.js]
+  panel:
+    name: 自适应面板与动画事务
+    children: [layout]
+    files: [desktop/frontend/pet/adaptive-control-surface.js, desktop/frontend/pet/control-surface-transactions.js]
+  hit-test:
+    name: 命中区域与拖动
+    files:
+      - desktop/frontend/pet/hit-regions.js
+      - desktop/frontend/pet/dynamic-hit-test.js
+      - desktop/frontend/pet/native-drag.js
+  input:
+    name: 输入焦点与视觉反馈
+    files: [desktop/frontend/pet/input-focus.js, desktop/frontend/pet/input-visual-effect.js]
+  menu: {name: 右键菜单, files: [desktop/frontend/pet/context_menu.js]}
+  visibility: {name: 控件显隐, files: [desktop/frontend/pet/surface-visibility.js]}
+
+  character:
+    name: 角色切换与预览
+    files:
+      - desktop/frontend/pet/character-generation.js
+      - desktop/frontend/pet/character-presentation.js
+      - desktop/frontend/pet/character-visual-preview.js
+  # 宿主维护本次角色绑定与播放，向下调用无状态的指令规范化。
+  renderer:
+    name: 渲染器生命周期
+    files: [desktop/frontend/pet/renderer-host.js]
+    children: [control]
+  control: {name: 表现指令规范化, files: [desktop/frontend/pet/visual-control.js]}
+  # 同一份缩放结果既用于绘制，也用于计算可点区域。
+  surface:
+    name: 角色画面适配
+    files: [desktop/frontend/pet/visual-surface.js]
+    children: [appearance, hit-test]
+  appearance: {name: 外观与缩放约束, files: [desktop/frontend/pet/appearance.js]}
+
+  subtitle-style: {name: 字幕样式, files: [desktop/frontend/pet/subtitle.css]}
+  subtitles:
+    name: 气泡与字幕
+    files:
+      - desktop/frontend/pet/bubble-scroll.js
+      - desktop/frontend/pet/multilingual-text.js
+      - desktop/frontend/pet/typewriter.js
+
+edges:
+  # 启动层按先后次序装配。其他节点不能反向调用入口。
+  bootstrap: [bridge, controls, frame, panel-preview, panel-runtime, portrait, portrait-scale, appearance-events,
+              pointer, character-state, character-session, composer-tools, composer-events, voice, playback, conversation]
+  controls: [bridge, elements, menu, input]
+  character-state: [appearance]
+  frame: [bridge, elements, panel, surface, character-state, controls]
+  panel-runtime: [bridge, elements, panel, visibility, input, frame, character-state]
+  portrait: [bridge, elements, controls, frame, character-state, renderer, hit-test]
+  composer-tools: [bridge, elements, frame, panel-runtime]
+  voice: [bridge, elements, character-state, composer-tools, controls, panel-runtime]
+  playback: [bridge, elements, character-state, composer-tools, panel-runtime, portrait, subtitles, voice]
+  character-session: [bridge, elements, controls, character, character-state, appearance, composer-tools, panel-runtime, portrait, playback]
+  conversation: [bridge, elements, character, character-state, character-session, composer-tools, panel-runtime, portrait, playback, voice]
+  composer-events: [bridge, elements, character-state, composer-tools, controls, conversation, panel-runtime, subtitles, voice]
+  panel-preview: [bridge, elements, gestures, character-state, composer-tools, frame, panel, panel-runtime]
+  portrait-scale: [bridge, gestures, character-state, composer-tools, frame, portrait]
+  appearance-events: [bridge, appearance, character-state, composer-tools, controls, panel-preview, panel-runtime, playback, portrait-scale]
+  pointer: [bridge, elements, composer-tools, controls, frame, hit-test, panel-runtime, portrait, portrait-scale]
+
+  # 底层算法只依赖本职责所需的计算模块。
+  panel: [layout]
+  renderer: [control]
+  surface: [appearance, hit-test]
