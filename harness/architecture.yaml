@@ -112,7 +112,12 @@ nodes:
       - app/core_host/plugin_artifacts.py
       - app/core_host/plugin_character.py
       - app/core_host/plugin_hooks.py
+      - app/core_host/model_slots_host.py
+      - app/core_host/plugin_host_contract.py
       - app/core_host/plugin_host_services.py
+      - app/core_host/settings_collections.py
+      - app/core_host/settings_fields.py
+      - app/core_host/settings_host.py
       - app/core_host/plugin_runtime_application.py
   host-protocol: {name: 宿主协议与日志, files: [app/core_host/protocol.py, app/core_host/response_writer.py, app/core_host/runtime_logging.py]}
   host:

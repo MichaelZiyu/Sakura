@@ -5,7 +5,7 @@ import pytest
 
 from app.plugin_sdk.sakura_tools import ToolRegistry
 from app.core_host.plugin_application import PluginApplicationHost
-from app.core_host.plugin_host_services import _SettingsHostService
+from app.core_host.settings_host import SettingsHostService
 from app.core_host.plugin_settings import PluginSettingsBoundary, PluginSettingsError
 from app.storage.runtime_roots import RuntimeRoots
 from app.plugins.inventory import PluginInventory
@@ -107,7 +107,7 @@ class Plugin:
 
 
 def test_invalid_loaded_value_falls_back_only_for_its_control() -> None:
-    settings = _SettingsHostService(lambda *_args: {"choice": [], "status": {"state": [], "label": "坏状态", "message": ""}, "healthy": "current"})
+    settings = SettingsHostService(lambda *_args: {"choice": [], "status": {"state": [], "label": "坏状态", "message": ""}, "healthy": "current"})
     handle = "cb_" + "a" * 32
     settings.call("register", ["fixture", {
         "sectionId": "general", "title": "设置",
@@ -128,7 +128,7 @@ def test_action_value_warning_survives_refresh_without_filling_absent_fields() -
     def callback(_handle, method, *_args):
         return result if method == "settings.action" else {"choice": "a", "healthy": "loaded"}
 
-    settings = _SettingsHostService(callback)
+    settings = SettingsHostService(callback)
     handle = "cb_" + "b" * 32
     settings.call("register", ["fixture", {
         "sectionId": "general", "title": "设置",
@@ -221,7 +221,7 @@ class Plugin:
 
 
 def test_conditional_settings_project_hide_and_isolate_invalid_flags() -> None:
-    settings = _SettingsHostService(lambda *_args: {})
+    settings = SettingsHostService(lambda *_args: {})
     handle = "cb_" + "c" * 32
     settings.call("register", ["fixture", {
         "sectionId": "general", "title": "设置",
@@ -240,7 +240,7 @@ def test_conditional_settings_project_hide_and_isolate_invalid_flags() -> None:
 
 
 def test_file_picker_references_only_an_editable_string_field():
-    settings = _SettingsHostService(lambda *_: {})
+    settings = SettingsHostService(lambda *_: {})
     handle = 'cb_' + 'a' * 32
     settings.call('register', ['fixture', {
         'sectionId': 'import', 'title': '导入',
@@ -258,7 +258,7 @@ def test_file_picker_references_only_an_editable_string_field():
 
 def test_installed_plugin_settings_module_source_survives_registration():
     source = 'export function mount(context) { return context.component; }'
-    settings = _SettingsHostService(lambda *_: {})
+    settings = SettingsHostService(lambda *_: {})
     settings.call("register", ["fixture.module", {
         "sectionId": "runtime", "title": "运行设置", "fields": [],
         "presentation": {"component": "module", "source": source, "standalone": True},

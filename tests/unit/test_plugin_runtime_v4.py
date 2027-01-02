@@ -17,7 +17,7 @@ import pytest
 from app.plugin_sdk.sakura_tools import ToolRegistry
 from app.config.character_loader import CharacterProfile
 from app.core_host.plugin_application import PluginApplicationHost
-from app.core_host import plugin_host_services
+from app.core_host import model_slots_host, plugin_host_services, settings_host
 from app.core_host.plugin_settings import PluginSettingsBoundary
 from app.plugins.installer import LocalPluginInstaller, PluginInstallError
 from app.plugins.inventory import PluginDesiredStateStore, PluginInventory
@@ -101,8 +101,11 @@ class Plugin:
 
 def test_callback_failures_keep_remote_cause_in_settings_and_model_snapshots(tmp_path: Path, monkeypatch) -> None:
     events = []
-    monkeypatch.setattr(plugin_host_services, "log_event", lambda _component, _message, details, **metadata:
-                        events.append({**metadata, "diagnostics": details}))
+    def capture(_component, _message, details, **metadata):
+        events.append({**metadata, "diagnostics": details})
+
+    monkeypatch.setattr(settings_host, "log_event", capture)
+    monkeypatch.setattr(model_slots_host, "log_event", capture)
     roots = _roots(tmp_path)
     _plugin_source(roots.distribution_root / "plugins/builtin", "fixture.settings", "fixture.models",
                    requires=("sakura.host.settings", "sakura.host.model_slots.v2"), body='''
@@ -207,9 +210,10 @@ class Plugin:
 
 
 def test_tts_shutdown_can_finish_when_provider_cancel_is_blocked(tmp_path: Path, monkeypatch) -> None:
-    from app.core_host.tts_boundary import TTSBoundary, _PluginSynthesisHandle
+    from app.core_host.tts_boundary import TTSBoundary
+    from app.core_host.tts_hub import SynthesisJob
 
-    monkeypatch.setattr("app.core_host.tts_boundary.CLOSE_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr("app.core_host.tts_hub.CLOSE_TIMEOUT_SECONDS", 0.1)
     roots = _roots(tmp_path)
     _plugin_source(roots.distribution_root / "plugins/builtin", "fixture.tts", "sakura.tts", body='''
 class Plugin:
@@ -244,7 +248,7 @@ class Plugin:
     try:
         application.start()
         assert application.wait_until_loaded(timeout=5)
-        boundary._handles["request"] = _PluginSynthesisHandle(application, "request", "fixture.tts")
+        boundary._handles["request"] = SynthesisJob(application, "request", "fixture.tts")
         worker.start()
         assert entered.wait(3)
         assert finished.wait(2), "blocked cancellation must not prevent generation shutdown"
@@ -2663,24 +2667,19 @@ class Plugin:
         manager.close()
 
 
-def test_generation_close_cancels_screen_awareness_operation_before_scope_revoke(tmp_path, monkeypatch):
+def test_generation_close_cancels_plugin_operation_before_scope_revoke(tmp_path, monkeypatch):
     import shutil
     from app.core import runtime_log
     from app.core_host.chat_host import ChatHost, _ActiveTurn
 
     roots = _roots(tmp_path)
     plugin = _plugin_source(roots.distribution_root / "plugins/builtin", "fixture.screen", "fixture.screen.service", body='''
-from awareness import ScreenAwarenessRuntime
 class Plugin:
     def setup(self, context):
-        runtime = ScreenAwarenessRuntime(object(), context.get("sakura.host.chat"), context.config)
-        runtime._operation = "owned-operation"
-        context.effect(runtime.close)
+        chat = context.get("sakura.host.chat")
+        context.effect(lambda: chat.cancel("owned-operation"))
         context.provide("fixture.screen.service", object(), exports=())
 ''')
-    original = Path(__file__).resolve().parents[2] / "plugins/builtin/sakura_screen_awareness"
-    for source in ("policy.py", "settings.py", "prompts.py", "timing.py", "environment.py", "plugin.py"):
-        shutil.copy2(original / source, plugin / ("awareness.py" if source == "plugin.py" else source))
     manager = PluginRuntimeManager(roots, "generation-screen-cleanup", PluginInventory(roots).scan().runtime_specs)
     calls, captured = [], []
     monkeypatch.setattr(runtime_log, "log_message", lambda *args, **kwargs: captured.append(kwargs))

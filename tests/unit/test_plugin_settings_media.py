@@ -2,7 +2,8 @@ import base64
 
 import pytest
 
-from app.core_host.plugin_host_services import _SettingsHostService, HostServiceError
+from app.core_host.settings_host import SettingsHostService
+from app.plugins.host_services import HostServiceError
 
 
 def test_image_load_action_clear_and_readonly_projection():
@@ -12,7 +13,7 @@ def test_image_load_action_clear_and_readonly_projection():
     def callback(_handle, method, *args):
         calls.append((method, args))
         return {"values": {"qr": None}} if method == "settings.action" else current
-    settings = _SettingsHostService(callback)
+    settings = SettingsHostService(callback)
     handle = "cb_" + "b" * 32
     settings.call("register", ["fixture", {
         "sectionId": "login", "title": "登录", "presentation": {"component": "form"},
@@ -29,7 +30,7 @@ def test_image_load_action_clear_and_readonly_projection():
 
 
 def test_record_bindings_require_readonly_items_and_declared_actions():
-    settings = _SettingsHostService(lambda *_: {})
+    settings = SettingsHostService(lambda *_: {})
     handle = "cb_" + "c" * 32
     descriptor = {"sectionId": "devices", "title": "设备",
         "presentation": {"component": "record-table", "itemsField": "items", "valueField": "grants",

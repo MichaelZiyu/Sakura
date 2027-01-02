@@ -867,8 +867,8 @@ def test_cancel_download_waits_for_writer_and_keeps_old_bundle(tmp_path, online_
     monkeypatch.setattr(_bundle, 'urlopen', lambda *args, **kwargs: Download())
     store.download()
     assert reading.wait(3)
-    from app.core_host.plugin_host_services import _settings_resource_value_valid
-    assert _settings_resource_value_valid({'actionIds': ['cancelImport']}, store.load()['bundle'])
+    from app.core_host.settings_fields import settings_resource_value_valid
+    assert settings_resource_value_valid({'actionIds': ['cancelImport']}, store.load()['bundle'])
     with pytest.raises(ValueError, match='正在处理'):
         store.check_update()
     store.cancel()

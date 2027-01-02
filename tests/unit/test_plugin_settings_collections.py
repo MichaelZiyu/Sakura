@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from app.core_host.plugin_host_services import HostServiceError, _SettingsHostService
+from app.core_host.settings_host import SettingsHostService
+from app.plugins.host_services import HostServiceError
 
 
 @pytest.fixture
@@ -14,13 +15,42 @@ def settings():
         query_requests.append(request)
         return {"items": [], "nextCursor": None, "total": 0}
 
-    service = _SettingsHostService(invoke)
+    service = SettingsHostService(invoke)
     service.call("register", [
         "fixture.plugin",
         {"sectionId": "data", "title": "Data", "fields": []},
         {"load": None, "save": None, "actions": {}},
     ])
     return service, query_requests
+
+
+def test_replacing_section_drops_only_its_own_contributions():
+    service = SettingsHostService(lambda *_: pytest.fail("stale callback"))
+
+    def register_section(owner):
+        return service.call("register", [
+            owner, {"sectionId": "data", "title": "Data", "fields": []},
+            {"load": None, "save": None, "actions": {}},
+        ])["registrationId"]
+
+    old = register_section("fixture.plugin")
+    register_section("other.plugin")
+    old_surface = service.register_surface("fixture.plugin", "data", "memory")
+    service.register_surface("other.plugin", "data", "memory")
+    old_collection = _register(service, {})
+
+    assert service.call("unregister", [old]) == {"removed": True}
+    register_section("fixture.plugin")
+    section, = service.sections_for_plugin("fixture.plugin")
+    assert section["surface"] is None
+    assert section["collections"] == []
+    assert service.sections_for_plugin("other.plugin")[0]["surface"] == "memory"
+    surface = service.register_surface("fixture.plugin", "data", "memory")
+    collection = _register(service, {})
+    assert not service.unregister_surface(old_surface["registrationId"])
+    assert not service.unregister_collection(old_collection["registrationId"])
+    assert service.unregister_surface(surface["registrationId"])
+    assert service.unregister_collection(collection["registrationId"])
 
 
 def _register(service, extra):

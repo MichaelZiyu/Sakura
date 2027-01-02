@@ -5,7 +5,7 @@ import uuid
 
 import pytest
 
-from app.core_host.plugin_host_services import _SettingsHostService
+from app.core_host.settings_host import SettingsHostService
 from plugins.builtin.sakura_model_openai_compatible.profiles import ProfileError, ProviderProfiles, SERVICE_KEY
 
 SECRET = "PROFILE_SECRET_MUST_NOT_ESCAPE"
@@ -27,7 +27,7 @@ class Context:
         self.config = Config()
         self.callbacks = {}
         self.logs = []
-        self.host = _SettingsHostService(lambda handle, _shape, *args: self.callbacks[handle](*args))
+        self.host = SettingsHostService(lambda handle, _shape, *args: self.callbacks[handle](*args))
     def effect(self, _cleanup):
         pass
     def bind(self, key):

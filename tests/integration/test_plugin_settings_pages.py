@@ -60,9 +60,10 @@ class Plugin:
 
 
 def test_page_ownership_and_placement_conflicts_are_rejected():
-    from app.core_host.plugin_host_services import _SettingsHostService, HostServiceError
+    from app.core_host.settings_host import SettingsHostService
+    from app.plugins.host_services import HostServiceError
     from app.plugins.host_services import HOST_CALLER
-    settings = _SettingsHostService(lambda *_: {})
+    settings = SettingsHostService(lambda *_: {})
     token = HOST_CALLER.set("owner")
     try:
         with pytest.raises(HostServiceError, match="SETTINGS_OWNER_INVALID"):

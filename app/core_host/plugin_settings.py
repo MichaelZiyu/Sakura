@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import threading
 from time import perf_counter
 import yaml

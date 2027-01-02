@@ -74,6 +74,21 @@ def test_resource_declarations_reject_escape_without_rewriting_manifest(tmp_path
     assert manifest.read_bytes() == original
 
 
+def test_clearing_character_service_revokes_visual_workspaces(tmp_path):
+    from app.core_host.plugin_host_services import _CharacterHostService, HostServiceError
+
+    _write_character(tmp_path, "alpha")
+    service = _CharacterHostService(PluginCharacterStore(tmp_path))
+    package = tmp_path / "characters" / "alpha"
+    token = service.grant_visual_workspace("fixture.plugin", package)
+    request = ["fixture.plugin", token, "portrait.png"]
+    assert Path(service.call("resolve_resource", request)) == package / "portrait.png"
+    service.clear()
+    with pytest.raises(HostServiceError, match="CHARACTER_NOT_FOUND"):
+        service.call("resolve_resource", request)
+    service.revoke_visual_workspace(token)
+
+
 def test_resource_declaration_cannot_replace_another_plugins_data(tmp_path):
     from app.core_host.plugin_host_services import _CharacterHostService, HostServiceError
     from app.plugins.host_services import HOST_CALLER
