@@ -1,4 +1,5 @@
 import { APPEARANCE_LIMITS, validateAppearanceValues } from "../pet/appearance.js";
+import { syncSlider } from "./slider-control.js";
 import { settingLimits } from "../core/setting-values.js";
 export { validateAppearanceValues };
 
@@ -81,10 +82,7 @@ export function toLegacyTheme(themeTokens) {
 
 function setRange(input, limit, value) {
   [input.min, input.max, input.value] = [String(limit[0]), String(limit[1]), String(value)];
-  const output = input.parentElement?.querySelector(".slider-value");
-  if (output) output.textContent = String(value);
-  const progress = ((value - limit[0]) / (limit[1] - limit[0])) * 100;
-  input.style.setProperty("--slider-progress", `${progress}%`);
+  syncSlider(input);
 }
 
 export function createRuntimeAppearanceController({

@@ -8,18 +8,10 @@ import {
 import {
   hasCharacterScopedDrafts,
 } from "./character-switch-runtime.js";
-import {
-  drawHueSurface,
-  drawSaturationValueSurface,
-  hexToRgb,
-  hsvToRgb,
-  rgbToHex,
-  rgbToHsv,
-} from "./theme-color-picker.js";
+import { createThemeEditor } from "./theme-editor.js";
+import { installSliderEditors } from "./slider-control.js";
 import {
   applyThemeTokens,
-  isHexColor,
-  normalizeColorText,
   toLegacyThemeTokens,
 } from "../core/theme-runtime.js";
 import { FALLBACK_THEME_TOKENS } from "../core/theme.js";
@@ -139,7 +131,6 @@ const fields = {
   },
 };
 
-let request = null;
 let runtimeAppearanceController = null;
 let runtimeCharacterFeature = null;
 let runtimeProviderFeature = null;
@@ -160,28 +151,20 @@ let runtimeVisualEffectModes = Object.freeze([
   Object.freeze({ id: "gaussian_blur", label: "高斯模糊", disabled: false, reason: "" }),
   Object.freeze({ id: "liquid_glass", label: "液态玻璃", disabled: false, reason: "" }),
 ]);
-let themeChanged = false;
 // 程序化关窗（保存/取消）前置真，避免关窗拦截器把正常关闭误判成「放弃改动」。
 let bypassCloseGuard = false;
 let settingsWindowClosing = false;
 
 
-let activeThemeField = "";
-let themeEditor = {};
 const RUNTIME_UNAVAILABLE_REASON = "此设置暂不可用";
-const RUNTIME_LAYOUT_DEFAULTS = Object.freeze({
-  controlPanelWidth: [[420, 860], 640],
-  bubbleHeight: [[96, 400], 128],
-  controlPanelOffset: [[-400, 400], 0],
-  inputBarOffset: [[0, 400], 0],
-});
+const themeEditor = createThemeEditor(fields.themeColors, RUNTIME_UNAVAILABLE_REASON);
+installSliderEditors(document);
 
-function disableRuntimeControl(control, { markRow = true } = {}) {
+function disableRuntimeControl(control) {
   if (!control) return;
   control.disabled = true;
   control.dataset.tooltip = RUNTIME_UNAVAILABLE_REASON;
   control.setAttribute("aria-disabled", "true");
-  if (!markRow) return;
   const row = control.closest(".setting-row");
   row?.classList.add("is-disabled");
   if (row) row.dataset.tooltip = RUNTIME_UNAVAILABLE_REASON;
@@ -203,34 +186,14 @@ function prepareRuntimeAppearance(snapshot, themeFields) {
     row?.classList.remove("is-disabled");
     if (row) delete row.dataset.tooltip;
   }
-  const theme = Object.fromEntries(
-    themeFields.map(([field, legacyField]) => [legacyField, snapshot.appearance.values.themeTokens[field]]),
+  runtimeCharacterFeature?.applyAppearancePresentation(snapshot.presentation);
+  themeEditor.render(
+    themeFields.map(([, id, label]) => ({ id, label })),
+    toLegacyThemeTokens(snapshot.presentation.themeTokens),
   );
-  const themeDefaults = Object.fromEntries(
-    themeFields.map(([field, legacyField]) => [legacyField, snapshot.presentation.themeTokens[field]]),
-  );
-  request = {
-    ...(request || {}),
-    theme: { ...theme, visual_effect_mode: snapshot.appearance.values.visualEffectMode },
-    theme_defaults: themeDefaults,
-    theme_fields: themeFields.map(([, id, label]) => ({ id, label })),
-    visual_effect_modes: runtimeVisualEffectModes.map((mode) => ({ ...mode })),
-  };
-
-  runtimeCharacterFeature?.applyAppearancePresentation(snapshot.presentation, theme, themeDefaults);
-
-  renderThemeControls();
-  setThemeValues(theme);
-  for (const [fieldKey, [bounds, value]] of Object.entries(RUNTIME_LAYOUT_DEFAULTS)) {
-    setNumericBounds(fields[fieldKey], bounds);
-    fields[fieldKey].value = String(value);
-    updateSliderOutput(fieldKey);
-  }
-
-  disableRuntimeControl(themeEditor.pick, { markRow: false });
+  renderVisualEffectModes(snapshot.appearance.values.visualEffectMode);
   enhanceSelect(fields.visualEffectMode);
   refreshSelect(fields.visualEffectMode);
-  upgradeSliderControls();
   runtimeCharacterFeature?.prepareControls();
 }
 
@@ -616,35 +579,9 @@ function replayMotion(element, className) {
   element.classList.add(className);
 }
 
-function markThemeChanged() {
-  themeChanged = true;
-  applyThemeTokens(collectThemeSettings());
-}
-
 function setNumericBounds(input, bounds) {
   input.min = String(bounds[0]);
   input.max = String(bounds[1]);
-}
-
-function clampInt(value, bounds) {
-  const number = Number.parseInt(value, 10);
-  if (!Number.isFinite(number)) {
-    return bounds[0];
-  }
-  return Math.min(bounds[1], Math.max(bounds[0], number));
-}
-
-function themeFieldInput(id) {
-  return fields.themeColors.querySelector(`[data-theme-field="${id}"]`);
-}
-
-function themeFieldLabel(id) {
-  return request.theme_fields.find((field) => field.id === id)?.label || id;
-}
-
-function themeFieldValue(id) {
-  const input = themeFieldInput(id);
-  return normalizeColorText(input?.value, request.theme_defaults[id]);
 }
 
 const pageMeta = {
@@ -737,14 +674,10 @@ function prepareRuntimeCharacterOnly() {
     fields.resetThemeButton,
     fields.visualEffectMode,
   ]) disableRuntimeControl(control);
-  fields.themeColors.replaceChildren();
+  themeEditor.clear();
   fields.visualEffectMode.replaceChildren();
   refreshSelect(fields.visualEffectMode);
   fields.bubbleAutoExpand.checked = false;
-  request = null;
-  themeEditor = {};
-  activeThemeField = "";
-  themeChanged = false;
   applyThemeTokens(toLegacyThemeTokens(FALLBACK_THEME_TOKENS), document.documentElement);
   runtimeCharacterFeature?.prepareControls();
 }
@@ -947,53 +880,9 @@ async function rebindSettingsAfterCharacterSwitch(generationId, characterId) {
   await runtimeAsrController?.refresh({ preserveDraft: true });
 }
 
-function renderThemeControls() {
-  fields.themeColors.textContent = "";
-  activeThemeField = activeThemeField || request.theme_fields[0]?.id || "";
-
-  request.theme_fields.forEach(({ id, label }) => {
-    const row = document.createElement("div");
-    row.className = "form-row theme-color-row";
-    row.dataset.themeRole = id;
-    const rowLabel = document.createElement("label");
-    rowLabel.htmlFor = `theme-${id}`;
-    rowLabel.textContent = label;
-    const controls = document.createElement("div");
-    controls.className = "theme-color-control";
-
-    const swatchButton = document.createElement("button");
-    swatchButton.type = "button";
-    swatchButton.className = "theme-color-swatch";
-    swatchButton.dataset.themeSwatch = id;
-    swatchButton.setAttribute("aria-label", `调整${label}`);
-    swatchButton.addEventListener("click", () => openThemeColorPopover(id, swatchButton));
-
-    const textInput = document.createElement("input");
-    textInput.id = `theme-${id}`;
-    textInput.type = "text";
-    textInput.maxLength = 7;
-    textInput.placeholder = "#RRGGBB";
-    textInput.dataset.themeField = id;
-    textInput.addEventListener("input", () => {
-      syncThemeRole(id);
-      if (id === activeThemeField) {
-        syncThemeEditor();
-      }
-      markThemeChanged();
-    });
-
-    controls.append(swatchButton, textInput);
-    row.append(rowLabel, controls);
-    fields.themeColors.append(row);
-  });
-
-  fields.themeColors.append(buildThemeEditor());
-  request.theme_fields.forEach(({ id }) => syncThemeRole(id));
-  selectThemeField(activeThemeField, { open: false });
-
+function renderVisualEffectModes(currentMode) {
   fields.visualEffectMode.textContent = "";
-  const currentMode = request.theme.visual_effect_mode;
-  const modes = [...request.visual_effect_modes];
+  const modes = [...runtimeVisualEffectModes];
   if (!modes.some((mode) => mode.id === currentMode)) {
     modes.push({ id: currentMode, label: currentMode });
   }
@@ -1007,332 +896,6 @@ function renderThemeControls() {
     if (mode.reason) option.dataset.tooltip = mode.reason;
     fields.visualEffectMode.append(option);
   });
-}
-
-function buildThemeEditor() {
-  const editor = document.createElement("dialog");
-  editor.className = "theme-color-popover";
-  editor.hidden = true;
-
-  const head = document.createElement("div");
-  head.className = "theme-editor-head";
-  const swatch = document.createElement("div");
-  swatch.className = "theme-editor-swatch";
-  const title = document.createElement("div");
-  title.className = "theme-editor-title";
-  const label = document.createElement("strong");
-  const key = document.createElement("span");
-  title.append(label, key);
-  head.append(swatch, title);
-
-  const hexRow = document.createElement("label");
-  hexRow.className = "theme-editor-field";
-  hexRow.textContent = "HEX";
-  const hex = document.createElement("input");
-  hex.type = "text";
-  hex.maxLength = 7;
-  hex.placeholder = "#RRGGBB";
-  hex.addEventListener("input", () => {
-    const color = normalizeColorText(hex.value, "");
-    markInvalid(hex, !color);
-    if (color) {
-      updateActiveThemeColor(color);
-    }
-  });
-  hexRow.append(hex);
-
-  const rgb = document.createElement("div");
-  rgb.className = "theme-rgb-row";
-  const rgbInputs = ["R", "G", "B"].map((name) => {
-    const field = document.createElement("label");
-    field.textContent = name;
-    const input = document.createElement("input");
-    input.type = "number";
-    input.min = "0";
-    input.max = "255";
-    input.step = "1";
-    input.addEventListener("input", updateThemeFromRgbInputs);
-    field.append(input);
-    rgb.append(field);
-    return input;
-  });
-
-  const svPad = document.createElement("div");
-  svPad.className = "theme-sv-pad";
-  const svCanvas = document.createElement("canvas");
-  svCanvas.className = "theme-picker-canvas";
-  svCanvas.setAttribute("aria-hidden", "true");
-  const svPointer = document.createElement("span");
-  svPointer.className = "theme-picker-pointer";
-  svPad.append(svCanvas, svPointer);
-  svPad.addEventListener("pointerdown", updateThemeFromSvPointer);
-  svPad.addEventListener("pointermove", (event) => {
-    if (event.buttons & 1) {
-      updateThemeFromSvPointer(event);
-    }
-  });
-
-  const hue = document.createElement("div");
-  hue.className = "theme-hue-strip";
-  const hueCanvas = document.createElement("canvas");
-  hueCanvas.className = "theme-picker-canvas";
-  hueCanvas.setAttribute("aria-hidden", "true");
-  const huePointer = document.createElement("span");
-  huePointer.className = "theme-hue-pointer";
-  hue.append(hueCanvas, huePointer);
-  hue.addEventListener("pointerdown", updateThemeFromHuePointer);
-  hue.addEventListener("pointermove", (event) => {
-    if (event.buttons & 1) {
-      updateThemeFromHuePointer(event);
-    }
-  });
-
-  const actions = document.createElement("div");
-  actions.className = "theme-editor-actions";
-  const pick = document.createElement("button");
-  pick.type = "button";
-  pick.className = "secondary-button theme-editor-pick";
-  pick.textContent = "取色";
-  const cancel = document.createElement("button");
-  cancel.type = "button";
-  cancel.className = "secondary-button";
-  cancel.textContent = "取消";
-  cancel.addEventListener("click", cancelThemeColorPopover);
-  const done = document.createElement("button");
-  done.type = "button";
-  done.className = "primary-button";
-  done.textContent = "完成";
-  done.addEventListener("click", completeThemeColorPopover);
-  actions.append(pick, cancel, done);
-
-  editor.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    cancelThemeColorPopover();
-  });
-
-  editor.append(head, svPad, hue, hexRow, rgb, actions);
-  themeEditor = {
-    root: editor,
-    swatch,
-    label,
-    key,
-    hex,
-    rgbInputs,
-    svPad,
-    svCanvas,
-    svPointer,
-    hue,
-    hueCanvas,
-    huePointer,
-    pick,
-    initialValue: "",
-    initialThemeChanged: false,
-    editing: false,
-  };
-  return editor;
-}
-
-function syncThemeRole(id) {
-  const input = themeFieldInput(id);
-  const color = normalizeColorText(input?.value, "");
-  const fallback = themeFieldValue(id);
-  const row = fields.themeColors.querySelector(`[data-theme-role="${id}"]`);
-  const swatch = fields.themeColors.querySelector(`[data-theme-swatch="${id}"]`);
-  if (row) {
-    row.classList.toggle("is-active", id === activeThemeField);
-    row.classList.toggle("is-invalid", Boolean(input?.value) && !color);
-  }
-  if (swatch) {
-    swatch.style.backgroundColor = color || fallback;
-  }
-}
-
-function selectThemeField(id, options = {}) {
-  if (!request.theme_fields.some((field) => field.id === id)) {
-    activeThemeField = request.theme_fields[0]?.id || "";
-  } else {
-    activeThemeField = id;
-  }
-  request.theme_fields.forEach(({ id: fieldId }) => syncThemeRole(fieldId));
-  syncThemeEditor();
-  if (options.open !== false) {
-    openThemeColorPopover(activeThemeField, fields.themeColors.querySelector(`[data-theme-swatch="${activeThemeField}"]`));
-  }
-}
-
-function syncThemeEditor() {
-  if (!themeEditor.root || !activeThemeField) {
-    return;
-  }
-  const color = themeFieldValue(activeThemeField);
-  const rgb = hexToRgb(color);
-  const hsv = rgbToHsv(rgb);
-  themeEditor.root.style.setProperty("--theme-editor-color", color);
-  themeEditor.root.style.setProperty("--theme-editor-hue", `${hsv.h}deg`);
-  themeEditor.swatch.style.background = color;
-  themeEditor.label.textContent = themeFieldLabel(activeThemeField);
-  themeEditor.key.textContent = activeThemeField;
-  themeEditor.hex.value = color;
-  markInvalid(themeEditor.hex, false);
-  [rgb.r, rgb.g, rgb.b].forEach((value, index) => {
-    themeEditor.rgbInputs[index].value = String(value);
-  });
-  themeEditor.svPointer.style.left = `${hsv.s * 100}%`;
-  themeEditor.svPointer.style.top = `${(1 - hsv.v) * 100}%`;
-  themeEditor.huePointer.style.left = `${(hsv.h / 360) * 100}%`;
-  drawThemeColorSurfaces(hsv.h);
-}
-
-function openThemeColorPopover(id) {
-  selectThemeField(id, { open: false });
-  const popover = themeEditor.root;
-  if (!popover) {
-    return;
-  }
-  themeEditor.initialValue = themeFieldInput(activeThemeField)?.value || "";
-  themeEditor.initialThemeChanged = themeChanged;
-  themeEditor.editing = true;
-  popover.hidden = false;
-  if (!popover.open) {
-    popover.showModal();
-  }
-  drawThemeColorSurfaces(rgbToHsv(hexToRgb(themeFieldValue(activeThemeField))).h);
-  themeEditor.hex.focus();
-}
-
-function hideThemeColorPopover() {
-  if (themeEditor.root) {
-    if (themeEditor.root.open) {
-      themeEditor.root.close();
-    }
-    themeEditor.root.hidden = true;
-  }
-}
-
-function completeThemeColorPopover() {
-  hideThemeColorPopover();
-  themeEditor.initialValue = "";
-  themeEditor.editing = false;
-}
-
-function cancelThemeColorPopover() {
-  const originalValue = themeEditor.initialValue;
-  const originalThemeChanged = themeEditor.initialThemeChanged;
-  const input = themeFieldInput(activeThemeField);
-  hideThemeColorPopover();
-  if (themeEditor.editing && input) {
-    input.value = originalValue;
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    themeChanged = originalThemeChanged;
-    refreshDirty();
-  }
-  themeEditor.initialValue = "";
-  themeEditor.editing = false;
-}
-
-function drawThemeColorSurfaces(hue) {
-  if (!themeEditor.svCanvas || !themeEditor.hueCanvas) return;
-  drawSaturationValueSurface(themeEditor.svCanvas, hue);
-  drawHueSurface(themeEditor.hueCanvas);
-}
-
-function updateActiveThemeColor(color) {
-  const normalized = normalizeColorText(color, "");
-  const input = themeFieldInput(activeThemeField);
-  if (!normalized || !input) {
-    return;
-  }
-  input.value = normalized;
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-}
-
-function updateThemeFromRgbInputs() {
-  if (!themeEditor.rgbInputs?.length) {
-    return;
-  }
-  if (themeEditor.rgbInputs.some((input) => input.value === "")) {
-    return;
-  }
-  const [r, g, b] = themeEditor.rgbInputs.map((input) => (
-    Math.min(255, Math.max(0, Number.parseInt(input.value, 10) || 0))
-  ));
-  updateActiveThemeColor(rgbToHex({ r, g, b }));
-}
-
-function updateThemeFromSvPointer(event) {
-  const rect = themeEditor.svPad.getBoundingClientRect();
-  const x = Math.min(rect.width, Math.max(0, event.clientX - rect.left));
-  const y = Math.min(rect.height, Math.max(0, event.clientY - rect.top));
-  const hsv = rgbToHsv(hexToRgb(themeFieldValue(activeThemeField)));
-  updateActiveThemeColor(rgbToHex(hsvToRgb({
-    h: hsv.h,
-    s: rect.width ? x / rect.width : 0,
-    v: rect.height ? 1 - (y / rect.height) : 0,
-  })));
-}
-
-function updateThemeFromHuePointer(event) {
-  const rect = themeEditor.hue.getBoundingClientRect();
-  const x = Math.min(rect.width, Math.max(0, event.clientX - rect.left));
-  const hsv = rgbToHsv(hexToRgb(themeFieldValue(activeThemeField)));
-  updateActiveThemeColor(rgbToHex(hsvToRgb({
-    h: rect.width ? (x / rect.width) * 360 : 0,
-    s: hsv.s,
-    v: hsv.v,
-  })));
-}
-
-function setThemeValues(theme, options = {}) {
-  const updateVisualEffect = options.updateVisualEffect !== false;
-  const animateTheme = options.animateTheme === true;
-  const update = () => {
-    request.theme_fields.forEach(({ id }) => {
-      const textInput = themeFieldInput(id);
-      const color = normalizeColorText(theme[id], request.theme_defaults[id]);
-      if (textInput) {
-        textInput.value = color;
-      }
-      syncThemeRole(id);
-    });
-    if (updateVisualEffect && theme.visual_effect_mode) {
-      fields.visualEffectMode.value = theme.visual_effect_mode;
-      refreshSelect(fields.visualEffectMode);
-    }
-    applyThemeTokens({
-      ...theme,
-      visual_effect_mode: fields.visualEffectMode.value || request.theme.visual_effect_mode,
-    });
-    syncThemeEditor();
-  };
-  if (animateTheme) {
-    runThemeTransition(update);
-    return;
-  }
-  update();
-}
-
-// 布局滑块的输出显示；预览和保存由 Appearance controller 处理。
-const layoutSliders = [
-  "portraitScale",
-  "controlPanelWidth",
-  "bubbleHeight",
-  "controlPanelOffset",
-  "inputBarOffset",
-];
-
-function updateSliderOutput(fieldKey) {
-  const input = fields[fieldKey];
-  const output = input?.parentElement?.querySelector(".slider-value");
-  if (output) {
-    output.textContent = input.value;
-  }
-  if (input) {
-    const min = Number(input.min || 0);
-    const max = Number(input.max || 100);
-    const value = Number(input.value);
-    const progress = max > min ? ((value - min) / (max - min)) * 100 : 0;
-    input.style.setProperty("--slider-progress", `${Math.max(0, Math.min(100, progress))}%`);
-  }
 }
 
 async function refreshRuntimeVoiceCurrent() {
@@ -1394,88 +957,8 @@ async function saveRuntimeSettings({ keepGlobalCollectionDrafts = false } = {}) 
   return result;
 }
 
-function collectThemeSettings() {
-  const theme = {};
-  request.theme_fields.forEach(({ id }) => {
-    const input = fields.themeColors.querySelector(`[data-theme-field="${id}"]`);
-    theme[id] = input.value;
-  });
-  theme.ai_enabled = Boolean(request.theme.ai_enabled && !themeChanged);
-  theme.visual_effect_mode = fields.visualEffectMode.value || request.theme.visual_effect_mode;
-  return theme;
-}
-
-function upgradeSliderControls() {
-  // 点击 .slider-value 可进入编辑模式，回车/失焦后切回显示并同步滑块。
-  document.querySelectorAll(".slider-control").forEach((control) => {
-    const output = control.querySelector(".slider-value");
-    const slider = control.querySelector("input[type='range']");
-    if (!output || !slider || output.dataset.upgraded) return;
-    output.dataset.upgraded = "true";
-
-    output.addEventListener("click", () => {
-      if (slider.disabled) return;
-      const min = Number(slider.min || 0);
-      const max = Number(slider.max || 100);
-      const editor = document.createElement("input");
-      editor.type = "number";
-      editor.className = "slider-value-editor";
-      editor.min = String(min);
-      editor.max = String(max);
-      editor.step = slider.step || "1";
-      editor.value = slider.value;
-      editor.style.width = `${Math.max(40, output.offsetWidth)}px`;
-      output.replaceWith(editor);
-      editor.focus();
-      editor.select();
-
-      function finish(commitValue) {
-        // 移除聚焦输入框会同步触发 blur；先结束监听，避免重入提交或把取消变成提交。
-        editor.removeEventListener("blur", commit);
-        editor.removeEventListener("keydown", handleKeyDown);
-        if (commitValue) {
-          const clamped = clampInt(editor.value, [Number(editor.min), Number(editor.max)]);
-          const changed = String(clamped) !== slider.value;
-          slider.value = String(clamped);
-          if (changed) {
-            slider.dispatchEvent(new Event("input", { bubbles: true }));
-          }
-        }
-        output.textContent = slider.value;
-        editor.replaceWith(output);
-      }
-
-      function commit() { finish(true); }
-
-      function handleKeyDown(event) {
-        if (event.key === "Enter" || event.key === "Escape") {
-          event.preventDefault();
-          finish(event.key === "Enter");
-        }
-      }
-
-      editor.addEventListener("blur", commit);
-      editor.addEventListener("keydown", handleKeyDown);
-    });
-  });
-}
-
 fields.navItems.forEach((item) => {
   item.addEventListener("click", () => showPage(item.dataset.page));
-});
-layoutSliders.forEach((fieldKey) => {
-  const preview = () => {
-    updateSliderOutput(fieldKey);
-  };
-  fields[fieldKey].addEventListener("input", preview);
-  fields[fieldKey].addEventListener("change", preview);
-});
-["speechFontSize", "nameFontSize", "inputFontSize"].forEach((fieldKey) => {
-  const preview = () => {
-    updateSliderOutput(fieldKey);
-  };
-  fields[fieldKey].addEventListener("input", preview);
-  fields[fieldKey].addEventListener("change", preview);
 });
 fields.storageOpenUserRoot.addEventListener("click", () => {
   rootSettingsClient.storageOpenUserRoot().catch((error) => setError(error));
@@ -1542,12 +1025,7 @@ fields.telemetryCopyButton.addEventListener("click", async () => {
 });
 fields.telemetryRegenerateButton.addEventListener("click", regenerateTelemetryInstallationId);
 fields.updateActionButton.addEventListener("click", runUpdateAction);
-fields.visualEffectMode.addEventListener("change", markThemeChanged);
 fields.visualEffectMode.addEventListener("runtime-value-applied", () => refreshSelect(fields.visualEffectMode));
-fields.resetThemeButton.addEventListener("click", () => {
-  setThemeValues((runtimeCharacterFeature?.selectedThemeDefaults() || request.theme_defaults), { updateVisualEffect: false, animateTheme: true });
-  themeChanged = true;
-});
 fields.bubbleAutoHide.addEventListener("change", syncBubbleState);
 fields.saveButton.addEventListener("click", async () => {
   if (runtimeCharacterFeature?.isSwitching()) {
@@ -1752,7 +1230,7 @@ async function startSettingsFrontend() {
       onDirty: refreshDirty,
       onError: setError,
       prepare: prepareRuntimeAppearance,
-      fillTheme: (theme) => setThemeValues(theme, { updateVisualEffect: false }),
+      fillTheme: themeEditor.fill,
       notify,
       trace: interactionLatencyTrace,
     });

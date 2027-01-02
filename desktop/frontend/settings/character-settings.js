@@ -645,15 +645,13 @@ export function createCharacterSettingsFeature({
       refreshSelect(fields.characterSelect);
       syncCharacterArchiveState();
     },
-    applyAppearancePresentation(presentation, theme, themeDefaults) {
+    applyAppearancePresentation(presentation) {
       if (disposed) return;
       const knownCharacters = characterView?.characters || [];
       const currentCharacter = {
         ...(knownCharacters.find((item) => item.id === presentation.characterId) || {}),
         id: presentation.characterId,
         display_name: presentation.displayName,
-        theme,
-        default_theme: themeDefaults,
       };
       characterView = {
         current_character_id: presentation.characterId,
@@ -663,7 +661,6 @@ export function createCharacterSettingsFeature({
       };
       renderCharacters();
     },
-    selectedThemeDefaults: () => selectedCharacter()?.default_theme,
     currentCharacterId: () => runtimeCharacterSnapshot?.currentCharacterId || "",
     pendingCharacterId: pendingRuntimeCharacterId,
     isDirty: () => Boolean(pendingRuntimeCharacterId()) || visualSettings.isDirty(),

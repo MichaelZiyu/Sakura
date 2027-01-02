@@ -122,7 +122,7 @@ test("Studio catalog publication retains a valid pending selection but drops a r
   const fixture = await characterSettings();
   const { feature, fields, state, calls } = fixture;
   await select(fixture, "beta");
-  feature.applyAppearancePresentation({ characterId: "alpha", displayName: "Updated alpha" }, {}, { text_color: "#112233" });
+  feature.applyAppearancePresentation({ characterId: "alpha", displayName: "Updated alpha" });
   assert.equal(fields.characterSelect.children[0].textContent, "Updated alpha");
   assert.equal(feature.pendingCharacterId(), "beta");
   await feature.refreshCatalog({});
@@ -624,7 +624,6 @@ test("uninitialized and unavailable character catalogs retain a supported empty 
   } });
   const { feature, fields, errors } = fixture;
   feature.prepareControls();
-  assert.equal(feature.selectedThemeDefaults(), undefined);
   assert.equal(feature.currentCharacterId(), "");
   await feature.initialize();
   assert.equal(fields.characterSelect.children.length, 0);

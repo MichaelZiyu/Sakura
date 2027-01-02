@@ -4379,7 +4379,7 @@ input.is-invalid:hover,
 .resource-actions button:has(.sakura-icon) { display: inline-flex; align-items: center; gap: 7px; }
 .resource-actions .sakura-icon { width: 14px; height: 14px; }
 .plugin-settings-dialog .plugin-resource-card:focus-visible { outline: none; }
-/* 主动屏幕感知的三个数字框和分辨率下拉框共用同一控件列。 */
+/* 屏幕感知的分辨率控件。 */
 .aligned-controls {
   --screen-awareness-control-width: 120px;
   --screen-awareness-unit-width: 2em;

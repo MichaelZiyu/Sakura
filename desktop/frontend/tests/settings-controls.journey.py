@@ -90,6 +90,13 @@ def check_slider_value_editing(page, errors):
 
 def check_ai_theme(page):
     page.locator('.nav-item[data-page="appearance"]').click()
+    primary = page.locator('[data-theme-field="primary_color"]')
+    page.locator('[data-theme-swatch="primary_color"]').click()
+    picker = page.locator("dialog.theme-color-popover")
+    picker.locator('input[type="text"]').fill("#123456")
+    expect(primary).to_have_value("#123456")
+    picker.press("Escape")
+    expect(primary).to_have_value("#4b9ac4")
     page.locator("#themeAiButton").click()
     expect(page.locator('[data-theme-field="primary_color"]')).to_have_value("#34856d")
     expect(page.locator("body")).to_have_class(re.compile(r".*\bis-dirty\b.*"))
@@ -126,7 +133,8 @@ def run():
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.add_init_script(BRIDGE)
             page.goto(f"http://127.0.0.1:{server.server_port}/desktop/frontend/settings/index.html")
-            expect(page.locator("#portraitScale")).to_be_enabled()
+            expect(page.locator("#controlPanelWidth")).to_have_value("640", timeout=15000)
+            expect(page.locator("#controlPanelWidth")).to_be_enabled()
             check_slider_value_editing(page, errors)
             check_ai_theme(page)
             expect(page.locator('.sakura-error-dialog')).to_have_count(0)
