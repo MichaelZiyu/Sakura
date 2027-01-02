@@ -84,6 +84,7 @@ data/config/plugins.yaml
 data/runtime_v2/config/ui.json
 task.md
 log.txt
+/Sakura-trace*.json
 _cleanup_log.py
 
 # 开发机旁路角色种子（本机 .char/.voice，不进入发行包）
