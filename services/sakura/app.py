@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 from contextlib import asynccontextmanager
 from typing import TypeVar
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -72,63 +71,56 @@ async def health() -> JSONResponse:
     return JSONResponse(content={"ok": True, "service": "sakura-telemetry"})
 
 
-@app.post("/v1/errors", status_code=202)
-async def post_error(request: Request) -> dict[str, bool | str]:
-    report = await _parse_model(request, 32 * 1024, ErrorReport)
+async def _store(insert, *args):
+    """Keep SQLite off the event loop and expose one storage error across API versions."""
     try:
-        received_at = await run_in_threadpool(insert_error, report)
+        return await run_in_threadpool(insert, *args)
     except sqlite3.Error:
         LOGGER.exception("SQLite ingestion failed")
         _reject(503, "STORAGE_UNAVAILABLE")
+
+
+@app.post("/v1/errors", status_code=202)
+async def post_error(request: Request) -> dict[str, bool | str]:
+    report = await _parse_model(request, 32 * 1024, ErrorReport)
+    received_at = await _store(insert_error, report)
     return {"ok": True, "receivedAt": received_at}
 
 
 @app.post("/v1/events", status_code=202)
 async def post_events(request: Request) -> dict[str, int | bool | str]:
     batch = await _parse_model(request, 8 * 1024, TelemetryEventBatch)
-    try:
-        accepted, received_at = await run_in_threadpool(insert_events, batch)
-    except sqlite3.Error:
-        LOGGER.exception("SQLite ingestion failed")
-        _reject(503, "STORAGE_UNAVAILABLE")
+    accepted, received_at = await _store(insert_events, batch)
     return {"ok": True, "accepted": accepted, "receivedAt": received_at}
 
 
 @app.post("/v1/model-calls", status_code=202)
 async def post_model_calls(request: Request) -> dict[str, int | bool | str]:
     batch = await _parse_model(request, 16 * 1024, ModelCallBatch)
-    try:
-        accepted, received_at = await run_in_threadpool(insert_model_calls, batch)
-    except sqlite3.Error:
-        LOGGER.exception("SQLite ingestion failed")
-        _reject(503, "STORAGE_UNAVAILABLE")
+    accepted, received_at = await _store(insert_model_calls, batch)
     return {"ok": True, "accepted": accepted, "receivedAt": received_at}
 
 
-async def _ingest_v2(request, kind, model, limit):
+async def _ingest_versioned(request, kind, model, limit):
     payload = await _parse_model(request, limit, model)
-    try:
-        return await run_in_threadpool(insert_v2, kind, payload)
-    except sqlite3.Error:
-        LOGGER.exception("SQLite ingestion failed")
-        _reject(503, "STORAGE_UNAVAILABLE")
+    return await _store(insert_v2, kind, payload)
 
 
 @app.post("/v2/errors", status_code=202)
 async def post_error_v2(request: Request):
-    return await _ingest_v2(request, "errors", ErrorReportV2, 32 * 1024)
+    return await _ingest_versioned(request, "errors", ErrorReportV2, 32 * 1024)
 
 
 @app.post("/v3/errors", status_code=202)
 async def post_error_v3(request: Request):
-    return await _ingest_v2(request, "errors", ErrorReportV3, 128 * 1024)
+    return await _ingest_versioned(request, "errors", ErrorReportV3, 128 * 1024)
 
 
 @app.post("/v2/events", status_code=202)
 async def post_events_v2(request: Request):
-    return await _ingest_v2(request, "events", EventBatchV2, 8 * 1024)
+    return await _ingest_versioned(request, "events", EventBatchV2, 8 * 1024)
 
 
 @app.post("/v2/model-calls", status_code=202)
 async def post_model_calls_v2(request: Request):
-    return await _ingest_v2(request, "model-calls", ModelBatchV2, 16 * 1024)
+    return await _ingest_versioned(request, "model-calls", ModelBatchV2, 16 * 1024)

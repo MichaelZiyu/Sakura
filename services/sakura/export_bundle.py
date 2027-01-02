@@ -1,7 +1,6 @@
 """One read-only snapshot exporter for CLI and authenticated admin downloads."""
 
 import argparse
-import collections
 import json
 import os
 import re
@@ -11,7 +10,8 @@ import tempfile
 import time
 import zipfile
 from datetime import datetime, timezone
-from queries import TABLES, Filters, connection, where, normalize, quality
+from db import read_only_connection
+from queries import TABLES, Filters, where, normalize, quality
 
 EXPORT_VERSION = 2
 MAX_BYTES = 1024**3
@@ -81,7 +81,7 @@ def _export_snapshot(
             check(len(raw))
             (root / name).write_bytes(raw)
 
-        with connection() as c:
+        with read_only_connection() as c:
             c.execute("BEGIN")
             c.execute(
                 "SELECT count(*) FROM sqlite_master"

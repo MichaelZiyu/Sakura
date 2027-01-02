@@ -3,8 +3,10 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Iterator
 
 from models import ErrorReport, ModelCallBatch, TelemetryEventBatch
 
@@ -15,6 +17,15 @@ DB_PATH = Path(
         "/var/lib/sakura-telemetry/telemetry.db",
     )
 )
+
+
+@contextmanager
+def read_only_connection() -> Iterator[sqlite3.Connection]:
+    uri = DB_PATH.resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=5.0)) as connection:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA query_only=ON")
+        yield connection
 
 
 SCHEMA_SQL = """

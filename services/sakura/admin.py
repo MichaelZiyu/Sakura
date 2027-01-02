@@ -3,15 +3,14 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse
 
-from db import DB_PATH
+from db import read_only_connection
 
 
 ADMIN_HOST = "adm.sakura.cialloo.cn"
@@ -40,22 +39,6 @@ def _canonical_uuid(value: str) -> str:
     if canonical != value.lower():
         _not_found()
     return canonical
-
-
-@contextmanager
-def _read_connection() -> Iterator[sqlite3.Connection]:
-    connection = sqlite3.connect(
-        f"file:{DB_PATH}?mode=ro",
-        uri=True,
-        timeout=5.0,
-    )
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA busy_timeout=5000")
-    connection.execute("PRAGMA query_only=ON")
-    try:
-        yield connection
-    finally:
-        connection.close()
 
 
 def _rows(cursor: sqlite3.Cursor) -> list[dict[str, Any]]:
@@ -153,7 +136,7 @@ def overview(
     _require_admin_host(request)
     since = _since(days)
     try:
-        with _read_connection() as connection:
+        with read_only_connection() as connection:
             totals = _one(
                 connection.execute(
                     """
@@ -265,7 +248,7 @@ def errors(
     _require_admin_host(request)
     since = _since(days)
     try:
-        with _read_connection() as connection:
+        with read_only_connection() as connection:
             top = _rows(
                 connection.execute(
                     """
@@ -347,7 +330,7 @@ def report(request: Request, report_id: str) -> dict[str, Any]:
     _require_admin_host(request)
     report_id = _canonical_uuid(report_id)
     try:
-        with _read_connection() as connection:
+        with read_only_connection() as connection:
             row = connection.execute(
                 """
                 SELECT received_at,
@@ -421,7 +404,7 @@ def installation(
     _require_admin_host(request)
     installation_id = _canonical_uuid(installation_id)
     try:
-        with _read_connection() as connection:
+        with read_only_connection() as connection:
             exists = connection.execute(
                 """
                 SELECT EXISTS(
@@ -481,7 +464,7 @@ def model_metrics(
     paired_request = "CASE WHEN request_estimated_tokens IS NOT NULL AND context_window_tokens > 0 THEN request_estimated_tokens END"
     paired_window = "CASE WHEN request_estimated_tokens IS NOT NULL AND context_window_tokens > 0 THEN context_window_tokens END"
     try:
-        with _read_connection() as connection:
+        with read_only_connection() as connection:
             summary = _one(
                 connection.execute(
                     f"""
@@ -634,7 +617,7 @@ def model_calls(
     installation_id = _canonical_uuid(installation_id)
     since = _since(days)
     try:
-        with _read_connection() as connection:
+        with read_only_connection() as connection:
             rows = _rows(
                 connection.execute(
                     """

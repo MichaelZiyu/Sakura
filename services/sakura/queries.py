@@ -3,13 +3,11 @@
 import base64
 import json
 import math
-import sqlite3
-from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 from typing import Literal
 from pydantic import Field, model_validator
 from models import StrictModel, SafeToken, ErrorCode, UUIDText, VersionText
-from db import DB_PATH
+from db import read_only_connection
 
 TABLES = {
     "errors": "error_events",
@@ -52,17 +50,6 @@ class Filters(StrictModel):
         if self.start and self.end and self.start >= self.end:
             raise ValueError("invalid time range")
         return self
-
-
-@contextmanager
-def connection():
-    c = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=5)
-    c.row_factory = sqlite3.Row
-    c.execute("PRAGMA query_only=ON")
-    try:
-        yield c
-    finally:
-        c.close()
 
 
 class TtsFilters(Filters):
@@ -126,7 +113,7 @@ def tts_summary(filters):
     for key in measurements[:-1]:
         counts += f",avg(CASE WHEN measured THEN {key} END) AS average{key[0].upper() + key[1:]}"
     dimensions = "platform,arch,app_version," + ",".join(context_fields)
-    with connection() as c:
+    with read_only_connection() as c:
         c.create_aggregate("percentile", 2, Percentile)
         c.execute("BEGIN")
         stages = [dict(row) for row in c.execute(base + f"SELECT stage,{counts} FROM samples GROUP BY stage", args)]
@@ -222,7 +209,7 @@ def normalize(row):
 def page(kind, filters, limit=100, cursor=None):
     table = TABLES[kind]
     conditions, args = where(filters, table)
-    with connection() as c:
+    with read_only_connection() as c:
         c.execute("BEGIN")
         high = c.execute(f"SELECT coalesce(max(id),0) FROM {table}").fetchone()[0]
         before = high + 1
@@ -262,7 +249,7 @@ def page(kind, filters, limit=100, cursor=None):
 
 def quality(c=None, filters=None):
     if c is None:
-        with connection() as owned:
+        with read_only_connection() as owned:
             return quality(owned, filters)
     condition, args = where(filters or Filters(), "error_events")
     return [
@@ -281,7 +268,7 @@ def quality(c=None, filters=None):
 
 def groups(filters, limit=100, offset=0):
     condition, args = where(filters, "error_events", "e")
-    with connection() as c:
+    with read_only_connection() as c:
         c.execute("BEGIN")
         # GROUP BY 的一元加号避免按指纹索引随机回表，读取索引仍由筛选条件决定。
         sql = f"""WITH counts AS (
@@ -329,7 +316,7 @@ def groups(filters, limit=100, offset=0):
 
 def client_quality(filters):
     condition, args = where(filters, "telemetry_events")
-    with connection() as c:
+    with read_only_connection() as c:
         return [
             dict(r)
             for r in c.execute(
@@ -358,7 +345,7 @@ def timeline(filters, limit=100, offset=0):
         )
         args.extend(values)
     union = " UNION ALL ".join(selects)
-    with connection() as c:
+    with read_only_connection() as c:
         c.execute("BEGIN")
         total = c.execute("SELECT count(*) FROM (" + union + ")", args).fetchone()[0]
         keys = c.execute(

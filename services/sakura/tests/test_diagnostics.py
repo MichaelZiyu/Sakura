@@ -1,4 +1,6 @@
 import json
+import os
+import sqlite3
 import sys
 import uuid
 import zipfile
@@ -18,14 +20,35 @@ app.include_router(diagnostics_router)
 app.include_router(exports.router)
 from export_bundle import export_bundle, ExportLimitError
 from verify_bundle import verify
+from export_lock import exclusive_export
+
+
+def test_read_only_database_path(tmp_path, monkeypatch):
+    database = tmp_path / "test #1.db"
+    monkeypatch.setattr(db, "DB_PATH", database)
+    sqlite3.connect(database).close()
+    with db.read_only_connection() as connection:
+        assert connection.execute("PRAGMA database_list").fetchone()["file"] == str(database.resolve())
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            connection.execute("CREATE TABLE forbidden (id INTEGER)")
+
+
+def test_export_lock_recovers_after_failed_export(tmp_path, monkeypatch):
+    monkeypatch.setenv("SAKURA_EXPORT_LOCK", str(tmp_path / "test.lock"))
+    with pytest.raises(ValueError):
+        with exclusive_export():
+            with pytest.raises(RuntimeError, match="EXPORT_BUSY"):
+                with exclusive_export():
+                    pytest.fail("second export acquired the lock")
+            raise ValueError("failed export")
+    with exclusive_export():
+        pass
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     database = tmp_path / "test.db"
-    monkeypatch.setattr(admin, "DB_PATH", database)
     monkeypatch.setattr(db, "DB_PATH", database)
-    monkeypatch.setattr(queries, "DB_PATH", database)
     monkeypatch.setattr(exports, "ROOT", tmp_path / "exports")
     exports.JOBS.clear()
     exports.start_cleanup()
@@ -300,7 +323,8 @@ def test_export_job_and_private_download(client):
         ).status_code
         == 404
     )
-    assert (exports.ROOT / key / "analysis.zip").stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":
+        assert (exports.ROOT / key / "analysis.zip").stat().st_mode & 0o777 == 0o600
 
 
 def test_report_details_preserve_source_location_and_generation(client):
