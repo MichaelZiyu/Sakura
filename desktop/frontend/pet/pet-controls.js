@@ -4,8 +4,6 @@ import { contextMenuElement, input } from "./elements.js";
 import { createInputFocusController } from "./input-focus.js";
 import { inputVisualEffectFallbackNotice } from "./input-visual-effect.js";
 
-const MANUAL_SCREENSHOT_DEFAULT_TEXT = "请根据我框选的截图继续对话。";
-
 export async function readInputEffect() {
   const inputVisualEffect = await invoke("input_visual_effect_status").catch(() => ({
     initialized: false,
@@ -58,9 +56,7 @@ export function createControls(submitMessage, readAttachmentId) {
   inputFocus = createInputFocusController({
     focusInput: () => window.requestAnimationFrame(() => input.focus({ preventScroll: true })),
     readText: () => input.value,
-    emptySubmissionText: () => (
-      readAttachmentId() ? MANUAL_SCREENSHOT_DEFAULT_TEXT : ""
-    ),
+    hasAttachment: () => Boolean(readAttachmentId()),
     localSubmit: submitMessage,
   });
 }

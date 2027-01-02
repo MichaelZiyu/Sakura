@@ -809,7 +809,7 @@ class RealChatBoundary:
                 visual_id=generate_visual_observation_id(),
             )
         self._reserve_turn(
-            ChatTurnInput(operation_id, clean_message or "请看这张图片。"),
+            ChatTurnInput(operation_id, clean_message),
             screen_attachment=attachment,
             expected_character_id=expected_character_id,
             expected_session_id=expected_session_id,
@@ -1224,7 +1224,7 @@ class RealChatBoundary:
         message = payload.get("message")
         if (
             not isinstance(message, str)
-            or not message.strip()
+            or (not message.strip() and not payload.get("attachmentId"))
         ):
             raise RealChatRejection("INVALID_CHAT_PAYLOAD", "chat message is invalid")
         attachment_id = payload.get("attachmentId")

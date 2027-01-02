@@ -3,14 +3,14 @@ import test from "node:test";
 
 import * as inputFocus from "../pet/input-focus.js";
 
-function harness(initialText = "hello", { emptySubmissionText = () => "" } = {}) {
+function harness(initialText = "hello", { hasAttachment = () => "" } = {}) {
   const focusReasons = [];
   const submissions = [];
   let text = initialText;
   const controller = inputFocus.createInputFocusController({
     focusInput: (reason) => focusReasons.push(reason),
     readText: () => text,
-    emptySubmissionText,
+    hasAttachment,
     localSubmit: (payload) => submissions.push(payload),
   });
   return { controller, focusReasons, submissions, setText: (value) => (text = value) };
@@ -24,15 +24,15 @@ test("composer accepts ordinary text and submits only to the injected local pres
   assert.deepEqual(submissions, [{ text: "hello Sakura", source: "keyboard" }]);
 });
 
-test("an attached screenshot supplies the main-compatible default text for an empty draft", () => {
+test("an attached screenshot submits an empty draft without inserting text", () => {
   const { controller, submissions } = harness("   ", {
-    emptySubmissionText: () => "请根据我框选的截图继续对话。",
+    hasAttachment: () => true,
   });
   controller.setPresentation("product");
 
   assert.equal(controller.submit("button"), true);
   assert.deepEqual(submissions, [{
-    text: "请根据我框选的截图继续对话。",
+    text: "",
     source: "button",
   }]);
 });

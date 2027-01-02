@@ -602,7 +602,7 @@ fn validate_chat_payload(payload: &Value) -> Result<(), String> {
     object
         .get("message")
         .and_then(Value::as_str)
-        .filter(|message| !message.trim().is_empty())
+        .filter(|message| !message.trim().is_empty() || object.contains_key("attachmentId"))
         .ok_or_else(|| "INVALID_CHAT_PAYLOAD: message must be non-empty".to_string())?;
     if let Some(attachment_id) = object.get("attachmentId") {
         let valid = attachment_id

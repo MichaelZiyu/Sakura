@@ -3,7 +3,7 @@ const FOCUSABLE_STATES = new Set(["product"]);
 export function createInputFocusController({
   focusInput,
   readText,
-  emptySubmissionText = () => "",
+  hasAttachment = () => false,
   localSubmit,
 }) {
   let presentation = "product";
@@ -26,9 +26,8 @@ export function createInputFocusController({
 
   function submit(source) {
     if (composing || !FOCUSABLE_STATES.has(presentation)) return false;
-    let text = String(readText()).trim();
-    if (!text) text = String(emptySubmissionText()).trim();
-    if (!text) return false;
+    const text = String(readText()).trim();
+    if (!text && !hasAttachment()) return false;
     localSubmit(Object.freeze({ text, source }));
     return true;
   }
