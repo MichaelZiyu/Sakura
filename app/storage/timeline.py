@@ -9,7 +9,7 @@ import secrets
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from enum import StrEnum
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Iterable, Iterator, Literal, Mapping, Sequence
@@ -96,6 +96,12 @@ class TimelineStore:
         """Create a fresh Runtime v2 Timeline or validate the existing one."""
 
         with self._transaction("initialize") as (connection, _):
+            connection.execute("""CREATE TABLE IF NOT EXISTS screen_memory (
+                seq INTEGER PRIMARY KEY, character_id TEXT NOT NULL, kind TEXT NOT NULL,
+                created_at TEXT NOT NULL, content TEXT NOT NULL)""")
+            connection.execute("CREATE INDEX IF NOT EXISTS memory_character ON screen_memory(character_id, seq)")
+            connection.execute("""CREATE TABLE IF NOT EXISTS conversation_start (
+                character_id TEXT PRIMARY KEY, after_seq INTEGER NOT NULL)""")
             # 轮次归属检查只有 turn_id，按角色读整轮时两个字段都已知。
             connection.execute("DROP INDEX IF EXISTS timeline_character_turn_seq")
             connection.execute("CREATE INDEX IF NOT EXISTS timeline_turn_character_seq "
@@ -247,6 +253,94 @@ class TimelineStore:
                 {"character": character_id, "start": start_date, "end": end_date},
             ).fetchall()
         return [row[0] for row in rows]
+
+    def append_memory(self, character_id, kind, time, content):
+        self.append_memories(character_id, kind, [(time, content)])
+
+    def append_memories(self, character_id, kind, items):
+        with self._transaction("write") as (connection, _):
+            connection.executemany(
+                "INSERT INTO screen_memory(character_id, kind, created_at, content) VALUES (?,?,?,?)",
+                [(character_id, kind, time.isoformat(), content) for time, content in items],
+            )
+
+    def clear_memory(self, character_id, target):
+        with self._transaction("write") as (connection, _):
+            if target in ("working", "history.information", "history"):
+                kind = "working" if target == "working" else "information"
+                connection.execute("DELETE FROM screen_memory WHERE character_id=? AND kind=?", (character_id, kind))
+            if target in ("history.conversation", "history"):
+                # Keep the original chat, attachments and export intact.
+                connection.execute("""INSERT OR REPLACE INTO conversation_start(character_id, after_seq)
+                    SELECT ?, COALESCE(MAX(seq), 0) FROM timeline_entries WHERE character_id=?""",
+                    (character_id, character_id))
+
+    def apply_working(self, character_id, changes, now=None):
+        previous = None
+
+        def updated_at():
+            nonlocal previous
+            instant = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+            # Coarse system clocks can return the same instant for consecutive writes.
+            if previous is not None and instant <= previous:
+                instant = previous + timedelta(microseconds=1)
+            previous = instant
+            return instant.astimezone().isoformat(timespec="microseconds")
+
+        targets = changes["delete"] + [item["id"] for item in changes["update"]]
+        if len(set(targets)) != len(targets):
+            raise ValueError("MEMORY_DUPLICATE_TARGET")
+        with self._transaction("write") as (connection, _):
+            for seq in changes["delete"]:
+                result = connection.execute(
+                    "DELETE FROM screen_memory WHERE character_id=? AND kind='working' AND seq=?",
+                    (character_id, seq))
+                if not result.rowcount:
+                    raise ValueError("MEMORY_UNKNOWN_TARGET")
+            for item in changes["update"]:
+                result = connection.execute(
+                    "UPDATE screen_memory SET created_at=?, content=COALESCE(?, content) WHERE character_id=? AND kind='working' AND seq=?",
+                    (updated_at(), item["content"], character_id, item["id"]))
+                if not result.rowcount:
+                    raise ValueError("MEMORY_UNKNOWN_TARGET")
+            connection.executemany(
+                "INSERT INTO screen_memory(character_id, kind, created_at, content) VALUES (?, 'working', ?, ?)",
+                ((character_id, updated_at(), item["content"]) for item in changes["add"]))
+
+    def read_memory(self, character_id, *, include_information=True, include_working=True, after=0, limit=-1):
+        with self._transaction() as (connection, _):
+            order = "seq"
+            if include_working:
+                # SQLite date functions lose microseconds. Compare normalized instants across offsets.
+                connection.create_function("utc_instant", 1, lambda value: datetime.fromisoformat(value)
+                                           .astimezone(timezone.utc).isoformat(timespec="microseconds"))
+                order = "kind != 'working', CASE WHEN kind='working' THEN utc_instant(created_at) END, seq"
+            return connection.execute(
+                "SELECT seq, kind, created_at, content FROM screen_memory "
+                "WHERE character_id=? AND seq>? AND (? OR kind='working') "
+                f"AND (? OR kind='information') ORDER BY {order} LIMIT ?",
+                (character_id, after, include_information, include_working, limit),
+            ).fetchall()
+
+    def read_conversation(self, character_id: str, *, after=0, limit=-1) -> list[TimelineEntry]:
+        # Page by message, bringing along every manual image in its turn even at page boundaries.
+        with self._transaction() as (connection, _):
+            rows = connection.execute("""
+                WITH messages AS (
+                    SELECT * FROM timeline_entries
+                    WHERE character_id=? AND seq>MAX(?, COALESCE(
+                        (SELECT after_seq FROM conversation_start WHERE character_id=?), 0))
+                      AND kind IN ('human', 'assistant')
+                    ORDER BY seq LIMIT ?
+                )
+                SELECT * FROM messages
+                UNION ALL
+                SELECT * FROM timeline_entries
+                WHERE character_id=? AND kind='observation' AND origin='manual_screen'
+                  AND turn_id IN (SELECT turn_id FROM messages WHERE kind='human')
+                ORDER BY seq
+            """, (character_id, after, character_id, limit, character_id)).fetchall()
+        return [entry for row in rows if (entry := _entry_from_row(row)) is not None]
 
     def read_all(
         self, character_id: str, *, start_date: str | None = None, end_date: str | None = None,
