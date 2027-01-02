@@ -161,7 +161,7 @@ test("collapsed rows have distinct instance keys even when identical records are
 
 test("screen captures at the same batch limit remain distinct and copy their progress", () => {
   const captures = [1, 2].map(sequence => record(sequence, {
-    source: "plugin", pluginId: "sakura.screen_awareness", pluginName: "主动屏幕感知", scopes: ["plugins"],
+    source: "plugin", pluginId: "sakura.screen_awareness", pluginName: "屏幕感知", scopes: ["plugins"],
     message: "[测试角色] 看了一眼屏幕（3/3）",
     details: [
       { label: "截图数量", value: "3" },

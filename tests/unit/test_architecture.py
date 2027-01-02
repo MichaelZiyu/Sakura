@@ -23,6 +23,8 @@ def write(root, path, text):
     ("app/plugins/runtime_v4.py", "from .. import core_host", "host"),
     ("app/storage/paths.py", "import os, app.core_host.chat_host as chat", "host-chat"),
     ("app/plugin_sdk/sakura_http.py", "from app.storage import paths", "storage"),
+    ("app/config/screen_settings_migration.py", "from app.core_host import screen_host", "host-media"),
+    ("app/config/screen_settings_migration.py", "from plugins.builtin.sakura_screen_awareness import settings", "sakura_screen_awareness"),
     ("app/config/__init__.py", "from services import sakura", "?"),
     ("app/core_host/protocol.py", "from app.core_host import tools", "host-chat"),
     ("plugins/builtin/sakura_web/plugin.py", "from app import plugin_sdk", "sdk"),
@@ -78,6 +80,8 @@ def test_valid_imports(policy, tmp_path):
     ]
     assert policy.graph.allowed["sakura_web"] == {"public-sdk"}
     assert "core" in policy.graph.allowed["storage"]
+    assert policy.graph.permits("host-plugins", "config")
+    assert policy.graph.permits("config", "storage")
     assert policy.python_target("services/sakura/tests/test_control.py", "app.app") == "ingestion"
     assert policy.web_target("desktop/frontend/prototypes/studio-demo/snapshot/studio.js",
                              "./studio-model.js", ".js") == "studio"

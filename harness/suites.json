@@ -140,7 +140,7 @@
       ]
     },
     "journey-screen-capture": {
-      "description": "验证手动截图与定时截图、generation 私有图像资源、内存批次和聊天单次消费",
+      "description": "验证手动附件、屏幕记忆双线程、代次隔离、原图交接和多模态聊天",
       "cases": [
         "runtime-v2-screen-capture-python-journey",
         "runtime-v2-screen-capture-rust-journey",

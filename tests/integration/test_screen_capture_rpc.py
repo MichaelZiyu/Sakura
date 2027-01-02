@@ -1,6 +1,7 @@
 """Screen cleanup crosses the real request timeout and late-response boundary."""
 
 import socket
+import sys
 import threading
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -80,7 +81,12 @@ class ScreenRpc:
         # One full shutdown wakes both socketpair readers; macOS reports
         # ENOTCONN if the disconnected peer is shut down again.
         try:
-            self.sockets[0].shutdown(socket.SHUT_RDWR)
+            if sys.platform == "win32":
+                # Winsock needs the peer's send side closed to unblock a pending recv.
+                for sock in self.sockets:
+                    sock.shutdown(socket.SHUT_WR)
+            else:
+                self.sockets[0].shutdown(socket.SHUT_RDWR)
             for peer in (self.client_peer, self.host_peer):
                 for worker in (peer._reader, peer._writer):
                     worker.join(3)

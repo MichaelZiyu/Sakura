@@ -1,227 +1,154 @@
 from __future__ import annotations
 
 import threading
-from random import random
+from time import monotonic
 
 try:
     from .environment import Environment
-    from .policy import ScreenAwarenessPolicy
-    from .prompts import expired, autonomous
-    from .timing import TurnTimer, awake_time
+    from .prompts import REFLECT, Observations, WorkingChanges, perception
     from .settings import ScreenAwarenessSettings, settings_descriptor
 except ImportError:
     from environment import Environment
-    from policy import ScreenAwarenessPolicy
-    from prompts import expired, autonomous
-    from timing import TurnTimer, awake_time
+    from prompts import REFLECT, Observations, WorkingChanges, perception
     from settings import ScreenAwarenessSettings, settings_descriptor
 
 
 class ScreenAwarenessRuntime:
-    def __init__(self, screen, chat, config, *, clock=awake_time, logger=None, draw=random):
-        self._screen, self._chat, self._config = screen, chat, config
-        self._logger = logger
-        self._settings = ScreenAwarenessSettings.parse(config.get())
-        self._policy = ScreenAwarenessPolicy(self._settings, clock=clock)
-        self._lock = threading.RLock()
-        self._stop = threading.Event()
-        self._worker = None
+    def __init__(self, screen, chat, config, memory, context, *, clock=monotonic, logger=None):
+        self.screen, self.chat, self.config = screen, chat, config
+        self.memory, self.context = memory, context
+        self.clock, self.logger = clock, logger
+        self.settings = ScreenAwarenessSettings.parse(config.get())
         self.environment = None
-        self._timer = TurnTimer(clock, draw)
-        self._events = []
-        self._wake = threading.Event()
-        self._epoch = 0
-        self._resources = []
-        self._session_epoch = None
-        self._activity = None
-        self._interaction = None
-        self._operation = None
-
-    def notify(self, kind, event):
-        if kind != "state":
-            with self._lock:
-                self._events.append((kind, event, self._timer.clock()))
-        self._wake.set()
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.workers = []
 
     def start(self):
-        self._worker = threading.Thread(target=self._run, name="screen-awareness", daemon=True)
-        self._worker.start()
+        for interval, action in ((3, self.capture), (10, self.process)):
+            worker = threading.Thread(target=self._run, args=(interval, action),
+                                      name=f"screen-{action.__name__}", daemon=True)
+            self.workers.append(worker)
+            worker.start()
 
-    def _run(self):
-        while True:
-            self._wake.clear()
-            if self._stop.is_set():
+    def _run(self, interval, action):
+        deadline = self.clock() + interval
+        while not self.stop.wait(max(0, deadline - self.clock())):
+            settings = self.settings
+            if settings.enabled:
+                try:
+                    state = self.chat.current()
+                    if state["sessionId"] and state["characterId"]:
+                        action([state["sessionId"], state["sessionEpoch"], state["characterId"]], settings)
+                except Exception as error:
+                    self._failure(action.__name__, error)
+            deadline += interval
+            now = self.clock()
+            if deadline < now:
+                deadline += ((now - deadline) // interval + 1) * interval
+
+    def _failure(self, stage, error):
+        if self.logger and not self.stop.is_set():
+            self.logger.warning(f"屏幕记忆处理失败（{stage}）", fields={
+                "event": f"screen.memory.{stage}_failed",
+                "reason_code": getattr(error, "code", type(error).__name__),
+            })
+
+    def capture(self, session, settings):
+        resource = self.screen.capture({"sessionId": session[0], "resolution": settings.screen_context_resolution})
+        try:
+            with self.lock:
+                if self.settings is settings and not self.stop.is_set():
+                    self.memory.collect(session, resource["resourceId"])
+                    return
+        except Exception:
+            self.screen.release(resource["resourceId"])
+            raise
+        self.screen.release(resource["resourceId"])
+
+    def process(self, session, settings):
+        from sakura_model import ModelClient
+        from sakura_structured_output import require_complete_response, response_format
+
+        def check():
+            if self.stop.is_set() or settings is not self.settings:
+                raise RuntimeError("MEMORY_STOPPED")
+
+        def complete(content):
+            request = {"messages": [{"role": "user", "content": content}]}
+            if stage == "perception":
+                request["responseFormat"] = response_format("observations", Observations.model_json_schema())
+            else:
+                request["responseFormat"] = response_format("working_changes", WorkingChanges.model_json_schema())
+            response = client.complete(request, cancel_checker=check,
+                                       usage_category="vision" if stage == "perception" else "memory_curation")
+            require_complete_response(response)
+            text = response["message"]["content"]
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError("MEMORY_EMPTY_RESPONSE")
+            return text.strip()
+
+        check()
+        batch = self.memory.drain(session)
+        if not batch:
+            return
+        frames = batch["frames"]
+        client = ModelClient(self.context, batch["model"], expected_identity=batch["binding"])
+        stage = "perception"
+        try:
+            activities = Observations.model_validate_json(complete(perception(frames))).activities
+            if not activities:
                 return
-            try:
-                self.tick()
-            except Exception as error:
-                self._clear()
-                self._log("warning", "查看屏幕内容时出错了",
-                          fields={"event": "screen.awareness.failed", "reason_code": getattr(error, "code", "SCREEN_AWARENESS_FAILED")})
-                self._wake.wait(10)
-                continue
-            self._wake.wait(max(0, min(10, self._timer.remaining(self._settings))))
-
-    def _log(self, severity, message, *, facts=None, fields=None):
-        if self._logger is not None:
-            if facts is not None:
-                message = f"[{facts['characterName']}] {message}"
-            getattr(self._logger, severity)(message, fields=fields)
+            if any(not 1 <= item.frame <= len(frames) for item in activities):
+                raise ValueError("MEMORY_FRAME_INVALID")
+            facts = [(frames[item.frame - 1]["time"], item.content)
+                     for item in sorted(activities, key=lambda item: item.frame)]
+            with self.lock:
+                check()
+                self.memory.record(session, facts, batch["revision"])
+            stage = "reflect"
+            for at, fact in facts:
+                check()
+                working = self.memory.working(session)
+                try:
+                    reflection = complete(REFLECT.format(working=working or "（空）", processed_raw_working=f"[{at}] {fact}"))
+                    changes = WorkingChanges.model_validate_json(reflection)
+                    if changes.add or changes.delete or changes.update:
+                        with self.lock:
+                            check()
+                            self.memory.apply_working(session, changes.model_dump(), batch["revision"])
+                except Exception as error:
+                    self._failure(stage, error)
+        except Exception as error:
+            self._failure(stage, error)
+        finally:
+            client.close()
 
     def load_settings(self):
-        return ScreenAwarenessSettings.parse(self._config.get()).values()
+        return ScreenAwarenessSettings.parse(self.config.get()).values()
 
     def save_settings(self, values):
-        return {"applicationState": self._config.update(values)}
+        return {"applicationState": self.config.update(values)}
 
     def apply_settings(self, values):
         settings = ScreenAwarenessSettings.parse(values)
-        with self._lock:
-            was_enabled = self._settings.enabled
-            self._settings = settings
-            self._timer.checks = 0
+        with self.lock:
+            if not settings.enabled:
+                self.memory.reset()
+            if settings != self.settings:
+                self.settings = settings
         if self.environment:
             self.environment.configure(settings)
-        self._wake.set()
-        count = self._clear(cancel=True)
-        if was_enabled != settings.enabled:
-            self._log("info", "已恢复主动看屏幕" if settings.enabled else "已停止主动看屏幕",
-                      fields={"event": "screen.awareness.enabled" if settings.enabled else "screen.awareness.disabled",
-                              "screen_cleared_count": count})
-        elif count:
-            self._log("info", "设置已更新，之前的截图已清空",
-                      fields={"event": "screen.awareness.cleared", "screen_cleared_count": count, "screen_note": "设置变化"})
         return "applied"
 
-    def _release(self, resources):
-        for resource in resources:
-            try:
-                self._screen.release(resource)
-            except Exception:
-                # Scope/session revocation already releases the host resources.
-                pass
-
-    def _clear(self, *, cancel=False):
-        with self._lock:
-            self._epoch += 1
-            resources, self._resources = self._resources, []
-            self._policy.reset(self._settings)
-            operation = self._operation if cancel else None
-            if cancel:
-                self._operation = None
-        self._release(resources)
-        if operation is not None:
-            self._chat.cancel(operation)
-        return len(resources)
-
-    def tick(self):
-        if self._stop.is_set():
-            return
-        with self._lock:
-            events, self._events = self._events, []
-        facts = self._chat.current()
-        with self._lock:
-            if self._stop.is_set():
-                return
-            session_epoch = facts.get("sessionEpoch", 0)
-            if self._session_epoch is not None and self._session_epoch != session_epoch:
-                self._timer.reset()
-                self._epoch += 1
-                self._policy.reset(self._settings)
-            self._session_epoch = session_epoch
-            self._timer.observe(facts, events)
-            activity = self._activity != facts["activityRevision"]
-            self._activity = facts["activityRevision"]
-            interaction = facts.get("interactionRevision", 0)
-            if self._interaction is not None and self._interaction != interaction:
-                self._epoch += 1
-                self._policy.reset(self._settings)
-            self._interaction = interaction
-            current = {"sessionId": facts["sessionId"], "idle": facts["idle"], "activity": activity}
-            plan = self._policy.step(current)
-            epoch = self._epoch
-        if plan["action"] == "clear":
-            with self._lock:
-                resources, self._resources = self._resources, []
-                if resources:
-                    if plan["sessionChanged"]:
-                        message = "已切换角色，之前的截图已清空" if facts["sessionId"] else "当前角色不可用，之前的截图已清空"
-                    else:
-                        message = "已开始新的聊天，之前的截图已清空"
-                    self._log("info", message, fields={"event": "screen.awareness.cleared", "screen_cleared_count": len(resources)})
-            self._release(resources)
-            return
-        if plan["action"] == "capture":
-            # Free the oldest frame before requesting another at the host quota.
-            with self._lock:
-                dropped = self._resources[:max(0, len(self._resources) - plan["batchLimit"] + 1)]
-                self._resources = self._resources[len(dropped):]
-            self._release(dropped)
-            try:
-                resource = self._screen.capture({"sessionId": facts["sessionId"], "resolution": plan["resolution"]})
-            except Exception as error:
-                self._log("warning", "这次没能看到屏幕", facts=facts,
-                          fields={"event": "screen.awareness.capture_failed", "reason_code": getattr(error, "code", "SCREEN_CAPTURE_FAILED")})
-                self._clear()
-                return
-            latest = self._chat.current()
-            with self._lock:
-                stale = (self._stop.is_set() or epoch != self._epoch or latest["sessionId"] != facts["sessionId"]
-                         or latest["activityRevision"] != facts["activityRevision"] or not latest["idle"])
-                stale = stale or latest.get("interactionRevision", 0) != facts.get("interactionRevision", 0)
-                if not stale:
-                    self._resources.append(resource["resourceId"])
-                    fields = {"event": "screen.awareness.captured", "screen_count": len(self._resources),
-                              "screen_limit": plan["batchLimit"], "screen_captured_at": resource["capturedAt"]}
-                    if dropped:
-                        fields["screen_note"] = "已替换最早的一张截图"
-                    self._log("debug", f"已采集屏幕（{len(self._resources)}/{plan['batchLimit']}）",
-                              facts=facts, fields=fields)
-            if stale:
-                self._release([resource["resourceId"]])
-                return
-        with self._lock:
-            if self._events or epoch != self._epoch:
-                return
-            due = self._timer.consume(self._settings)
-        if due:
-            expectation, elapsed = due
-            message = expired(expectation) if expectation else autonomous(elapsed)
-            with self._lock:
-                if epoch != self._epoch or self._stop.is_set():
-                    return
-                resources = list(self._resources)
-            try:
-                result = self._chat.submit({"sessionId": facts["sessionId"], "message": message, "resources": resources,
-                                            "sessionEpoch": session_epoch, "interactionRevision": facts.get("interactionRevision", 0)})
-                if result.get("accepted"):
-                    with self._lock:
-                        stale = epoch != self._epoch or self._stop.is_set()
-                        if not stale:
-                            self._operation = result["operationId"]
-                    if stale:
-                        self._chat.cancel(result["operationId"])
-                else:
-                    reason = result["reasonCode"]
-                    message = {"CHAT_BUSY": "正在聊天，这次先跳过",
-                               "CHAT_SESSION_STALE": "已切换角色，这次先跳过",
-                               "CHAT_ADMISSION_EXPIRED": "当前互动已变化，这次先跳过"}.get(reason)
-                    self._log("info" if message else "warning", message or "这次没能查看屏幕内容", facts=facts,
-                              fields={"event": "screen.awareness.skipped", "reason_code": reason, "screen_count": len(resources)})
-            except Exception as error:
-                self._log("warning", "查看屏幕内容时出错了", facts=facts,
-                          fields={"event": "screen.awareness.submit_failed", "reason_code": getattr(error, "code", "SCREEN_AWARENESS_FAILED")})
-            finally:
-                self._clear()
-
     def close(self):
-        self._stop.set()
-        self._wake.set()
+        self.stop.set()
         try:
-            self._clear(cancel=True)
+            # Release a pending capture before waiting for the capture worker.
+            self.screen.close()
         finally:
-            if self._worker is not None and self._worker is not threading.current_thread():
-                self._worker.join()
+            for worker in self.workers:
+                worker.join()
 
 
 class ScreenAwarenessPlugin:
@@ -230,9 +157,9 @@ class ScreenAwarenessPlugin:
 
         host = context.get("sakura.host.screen")
         screen = ScreenClient(host)
-        context.effect(screen.close)
         runtime = ScreenAwarenessRuntime(screen, context.get("sakura.host.chat"),
-                                         context.config, logger=context.get("sakura.host.logging"))
+                                         context.config, context.get("sakura.host.memory"), context,
+                                         logger=context.get("sakura.host.logging"))
         environment = Environment(context.get("sakura.host.chat"), screen, host, context.get("sakura.host.tools"))
         runtime.environment = environment
         environment.configure(ScreenAwarenessSettings.parse(context.config.get()))
@@ -244,8 +171,5 @@ class ScreenAwarenessPlugin:
         context.config.on_change(runtime.apply_settings)
         context.get("sakura.host.settings").register(settings_descriptor(), load=runtime.load_settings, save=runtime.save_settings)
         context.get("sakura.host.settings").place("screen_awareness", page_id="host:interaction", order=50)
-        for kind, topic in (("state", "state.changed"), ("ready", "reply.ready"),
-                            ("completed", "presentation.completed"), ("cancelled", "presentation.cancelled")):
-            context.on("sakura.host.chat." + topic, lambda event, key=kind: runtime.notify(key, event))
         environment.start()
         runtime.start()

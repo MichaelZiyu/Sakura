@@ -18,9 +18,11 @@ from app.core.diagnostics import exception_diagnostics
 from app.core_host.mobile_host import MobileHostService
 from app.core_host.conversation_host import ConversationHostService
 from app.core_host.speech_host import SpeechHostService
+from app.core_host.memory_host import MemoryHost
 from app.core_host.chat_host import ChatHost, HOST_CHAT_SERVICE
 from app.core_host.visual_control_host import HostVisualService, HOST_VISUAL_SERVICE
-from app.core_host.screen_host import ScreenHost, HOST_SCREEN_SERVICE, migrate_legacy_screen_settings
+from app.core_host.screen_host import ScreenHost, HOST_SCREEN_SERVICE
+from app.config.screen_settings_migration import migrate_legacy_screen_settings
 from app.plugins.host_services import (
     HOST_ARTIFACTS_SERVICE,
     HOST_CHARACTER_SERVICE,
@@ -231,6 +233,9 @@ class PluginRuntimeApplication:
         self.chat = ChatHost(boundary_provider=lambda: self._chat_boundary,
             screen_host=self.screen, emit_callback=self._emit_desktop_event, commit_scope=commit_scope,
             notify_callback=self.emit_event, invoke_callback=self.invoke_callback)
+        self.memory = MemoryHost(self._timeline_store, self.screen, self.chat.current, self._memory_model, commit_scope)
+        self._manager.install_host_service("sakura.host.memory", self.memory,
+            exports=("collect", "drain", "record", "working", "apply_working", "reset"))
         self._manager.install_host_service(HOST_SCREEN_SERVICE, self.screen, exports=("capture", "release", "release_capture", "windows", "take_image"))
         self._manager.install_host_service(HOST_CHAT_SERVICE, self.chat,
             exports=("current", "submit", "cancel", "record_activity", "register_record_opener"))
@@ -468,6 +473,7 @@ class PluginRuntimeApplication:
         self.conversation.invalidate_session()
         self.speech.invalidate_session()
         self.screen.invalidate_session()
+        self.memory.invalidate_session()
         self._tool_registry.set_event_emitter(lambda name, payload: self.emit_event(name, payload or {}))
         session.visual_binding = self._visual_binding
         self._bound.set()
@@ -707,6 +713,7 @@ class PluginRuntimeApplication:
         self.conversation.invalidate_session()
         self.speech.invalidate_session()
         self.screen.invalidate_session()
+        self.memory.invalidate_session()
         self._bound.clear()
         if hasattr(registry, "set_event_emitter"):
             registry.set_event_emitter(None)
@@ -923,6 +930,11 @@ class PluginRuntimeApplication:
 
     def model_catalog(self) -> list[dict[str, object]]:
         return self._host_services.model_catalog()
+
+    def _memory_model(self):
+        session = self._session
+        slot = "vision_chat" if session.model_slots.get("vision_chat") else "chat"
+        return session.model_slots[slot], session.model_bindings[slot]
 
     def active_models(self):
         try:

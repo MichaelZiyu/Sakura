@@ -1,8 +1,8 @@
 api: 4
 id: sakura.screen_awareness
-name: 主动屏幕感知
+name: 屏幕感知
 author: Rvosy
-description: 管理等待回应、空闲活动和经授权的窗口、终端与截图观察。
+description: 按授权采集屏幕并生成记忆，管理环境观察。
 version: 1.0.0
 runtime: in_process
 entry: plugin:ScreenAwarenessPlugin
@@ -13,6 +13,9 @@ requires:
   - sakura.host.tools
   - sakura.host.screen
   - sakura.host.chat
+  - sakura.host.memory
+  - sakura.host.hooks
+  - sakura.host.artifacts
   - sakura.host.settings
   - sakura.host.logging
 presentation:

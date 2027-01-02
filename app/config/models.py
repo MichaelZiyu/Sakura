@@ -172,7 +172,3 @@ class DebugLogSettings:
     stage_debug_overlay: bool = False
     # 舞台碰撞遮罩(默认开):setMask 到内容矩形并集,立绘四周空白点击穿透,避免误拖/挡点击。
     stage_collision_mask: bool = True
-
-
-# ---- 主动屏幕感知 ----
-# ScreenAwarenessSettings 在 app/agent/screen_awareness.py 中定义

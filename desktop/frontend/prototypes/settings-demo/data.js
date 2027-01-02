@@ -673,9 +673,6 @@ export function createState(scenario = "portrait") {
     bubble: { autoHideEnabled: false, autoHideDelaySeconds: 15 },
     screen: {
       enabled: false,
-      checkIntervalMinutes: 20,
-      cooldownMinutes: 10,
-      batchLimit: 3,
       resolution: "1080p",
     },
     limits: {

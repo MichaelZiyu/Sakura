@@ -30,7 +30,7 @@ nodes:
     children: [host, host-components]
   python-app:
     name: 本地应用
-    children: [app, agent, config, core, core-host, sdk, runtime, storage, voice, public-sdk]
+    children: [app, config, core, core-host, sdk, runtime, storage, voice, public-sdk]
   builtin-plugins:
     name: 随应用发行的插件
     children: [sakura_asr_hub, sakura_assistant, sakura_mcp, sakura_model_codex, sakura_model_openai_compatible,
@@ -64,7 +64,6 @@ nodes:
     children: [python-app, extensions, desktop, online, verification, delivery]
 
   app: {name: 应用包入口, files: [app/__init__.py]}
-  agent: {name: 智能体基础能力, files: [app/agent/]}
   config: {name: 配置管理, files: [app/config/]}
   core: {name: 核心基础能力, files: [app/core/]}
   host-chat:
@@ -75,6 +74,7 @@ nodes:
       - app/core_host/composer_tools.py
       - app/core_host/conversation_host.py
       - app/core_host/history.py
+      - app/core_host/memory_host.py
       - app/core_host/lifecycle_history.py
       - app/core_host/mobile_host.py
       - app/core_host/real_chat.py
@@ -287,8 +287,7 @@ nodes:
 # 仅声明节点到节点的直接有向边。未列出的跨节点依赖默认拒绝。
 edges:
   builtin-plugins: [public-sdk]
-  agent: [sdk]
-  config: [agent, core, sdk, runtime, storage]
+  config: [core, sdk, runtime, storage]
   core: [config, storage]
   host-chat: [config, core, host-media, host-protocol, host-settings, runtime, sdk, storage]
   host-media: [config, core, host-protocol, runtime, sdk, storage, voice]
@@ -317,7 +316,7 @@ edges:
   whats-new: [fonts, ui-core]
   prototypes: [audio, fonts, log-ui, sakura_asr_hub, sakura_model_openai_compatible, settings, shell-ui,
       studio, ui-core, vendor, whats-new]
-  desktop-tests: [agent, app, audio, capture, chat, config, core, history, host, host-chat, host-plugins,
+  desktop-tests: [app, audio, capture, chat, config, core, history, host, host-chat, host-plugins,
       host-settings, log-ui, pet, runtime, sakura_asr_hub, sakura_portrait, sakura_tts_hub, sdk, settings,
       storage, studio, ui-core, vendor]
   cargo: [asr-native]
@@ -337,12 +336,12 @@ edges:
   server-query: [server-data]
   service-verification: [core, host-plugins, host-protocol, runtime]
   server-ops: [console, server-data]
-  service-tests: [agent, app, console, host, host-protocol, ingestion, server-data, server-ops,
+  service-tests: [app, console, host, host-protocol, ingestion, server-data, server-ops,
       server-query]
   scripts: [tools, release]
   tools: [storage, public-sdk]
   release: [public-sdk]
-  tests: [agent, config, console, core, harness, public-sdk, release, runtime, scripts, sdk, storage, tools,
+  tests: [config, console, core, harness, public-sdk, release, runtime, scripts, sdk, storage, tools,
       voice, core-host, builtin-plugins]
 
 # 解析源码引用所需的路径信息，不授予依赖权限。

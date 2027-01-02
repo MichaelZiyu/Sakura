@@ -134,7 +134,7 @@ test("installed plugin with a startup problem shows one warning and keeps its se
 
 test("screen settings surface edits and saves the ordinary plugin section", async () => {
   const data = snapshot();
-  data.plugins[0].sections = [{ sectionId: "screen_awareness", title: "主动屏幕感知", surface: "screen_awareness",
+  data.plugins[0].sections = [{ sectionId: "screen_awareness", title: "屏幕感知", surface: "screen_awareness",
     reasonCode: "READY", fields: [field("intervalMinutes", { type: "number", value: 20 })],
     values: { intervalMinutes: 20 }, actions: [], collections: [] }];
   const saves = [];

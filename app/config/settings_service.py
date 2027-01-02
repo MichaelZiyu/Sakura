@@ -15,16 +15,8 @@ from app.config.models import (
     theme_from_mapping,
 )
 from app.storage.paths import StoragePaths
-from app.agent.screen_awareness import (
-    SCREEN_AWARENESS_DEFAULT_CHECK_INTERVAL_MINUTES,
-    SCREEN_AWARENESS_DEFAULT_COOLDOWN_MINUTES,
-    SCREEN_AWARENESS_DEFAULT_SCREEN_CONTEXT_BATCH_LIMIT,
-    SCREEN_AWARENESS_DEFAULT_SCREEN_CONTEXT_RESOLUTION,
-    ScreenAwarenessSettings,
-)
 
 
-API_CONFIG_FILE = "api.yaml"
 CHARACTERS_CONFIG_FILE = "characters.yaml"
 SYSTEM_CONFIG_FILE = "system_config.yaml"
 SYSTEM_CONFIG_VERSION = 1
@@ -48,47 +40,6 @@ class BubbleSettings:
     auto_hide_delay_seconds: int = BUBBLE_AUTO_HIDE_DEFAULT_DELAY_SECONDS
 
 
-BACKCHANNEL_MIN_DELAY_MS = 100
-BACKCHANNEL_MAX_DELAY_MS = 5000
-BACKCHANNEL_DEFAULT_DELAY_MS = 600
-BACKCHANNEL_MODES = ("off", "rules", "hybrid")
-BACKCHANNEL_DEFAULT_MODE = "rules"
-
-
-
-@dataclass(frozen=True)
-class BackchannelSettings:
-    """本地快速接话层配置。
-
-    默认关闭;rules 为纯规则模式,hybrid 为 rules-first + 本地 embedding 意图泛化。
-    """
-
-    enabled: bool = False
-    mode: str = BACKCHANNEL_DEFAULT_MODE
-    delay_ms: int = BACKCHANNEL_DEFAULT_DELAY_MS
-    probability: float = 1.0
-    tts_enabled: bool = False
-
-    @property
-    def active(self) -> bool:
-        return self.enabled and self.mode != "off"
-
-    def normalized(self) -> "BackchannelSettings":
-        mode = self.mode if self.mode in BACKCHANNEL_MODES else BACKCHANNEL_DEFAULT_MODE
-        delay = max(
-            BACKCHANNEL_MIN_DELAY_MS,
-            min(BACKCHANNEL_MAX_DELAY_MS, int(self.delay_ms)),
-        )
-        probability = max(0.0, min(1.0, float(self.probability)))
-        return BackchannelSettings(
-            enabled=bool(self.enabled),
-            mode=mode,
-            delay_ms=delay,
-            probability=probability,
-            tts_enabled=bool(self.tts_enabled),
-        )
-
-
 @dataclass(frozen=True)
 class AppSettingsService:
     """读取和保存宿主共享 YAML 配置。"""
@@ -98,10 +49,6 @@ class AppSettingsService:
     @property
     def config_dir(self) -> Path:
         return StoragePaths(self.base_dir).config_dir
-
-    @property
-    def api_config_path(self) -> Path:
-        return self.config_dir / API_CONFIG_FILE
 
     @property
     def characters_config_path(self) -> Path:
@@ -171,34 +118,15 @@ class AppSettingsService:
             overrides[key] = ThemeSettings(**theme_colors_to_mapping(theme))
         return overrides
 
-    def load_screen_awareness_settings(self) -> ScreenAwarenessSettings:
-        screen_awareness = self._system_section("screen_awareness")
-        enabled = bool(
-            _bool_value(screen_awareness.get("enabled"), True)
-            and _bool_value(screen_awareness.get("screen_context_enabled"), True)
-        )
-        return ScreenAwarenessSettings(
-            enabled=enabled,
-            screen_context_enabled=True,
-            check_interval_minutes=_int_value(
-                screen_awareness.get("check_interval_minutes"),
-                SCREEN_AWARENESS_DEFAULT_CHECK_INTERVAL_MINUTES,
-            ),
-            cooldown_minutes=_int_value(
-                screen_awareness.get("cooldown_minutes"),
-                SCREEN_AWARENESS_DEFAULT_COOLDOWN_MINUTES,
-            ),
-            screen_context_batch_limit=_int_value(
-                screen_awareness.get("screen_context_batch_limit"),
-                SCREEN_AWARENESS_DEFAULT_SCREEN_CONTEXT_BATCH_LIMIT,
-            ),
-            screen_context_resolution=str(
-                screen_awareness.get(
-                    "screen_context_resolution",
-                    SCREEN_AWARENESS_DEFAULT_SCREEN_CONTEXT_RESOLUTION,
-                )
-            ),
-        )
+    def legacy_screen_preferences(self) -> dict[str, object]:
+        """Read the old YAML once when seeding the screen plugin's own configuration."""
+        legacy = self._system_section("screen_awareness")
+
+        resolution = str(legacy.get("screen_context_resolution", "")).strip().lower()
+        return {
+            "enabled": False,
+            "resolution": resolution if resolution in {"720p", "1080p", "2160p"} else "fullscreen",
+        }
 
     def load_bubble_settings(self) -> BubbleSettings:
         ui = self._system_section("ui")
@@ -213,16 +141,6 @@ class AppSettingsService:
     def load_audio_input_device(self) -> str:
         value = self._system_section("audio_input").get("device_id", "")
         return value if isinstance(value, str) else ""
-
-    def load_backchannel_settings(self) -> BackchannelSettings:
-        section = self._system_section("backchannel")
-        return BackchannelSettings(
-            enabled=_bool_value(section.get("enabled"), False),
-            mode=str(section.get("mode", BACKCHANNEL_DEFAULT_MODE) or BACKCHANNEL_DEFAULT_MODE),
-            delay_ms=_int_value(section.get("delay_ms"), BACKCHANNEL_DEFAULT_DELAY_MS),
-            probability=_float_value(section.get("probability"), 1.0),
-            tts_enabled=_bool_value(section.get("tts_enabled"), False),
-        ).normalized()
 
     def load_current_character_id(
         self,
@@ -325,13 +243,6 @@ def _mapping(value: Any) -> dict[str, Any]:
 def _int_value(value: Any, default: int) -> int:
     try:
         return int(str(value).strip())
-    except (TypeError, ValueError):
-        return default
-
-
-def _float_value(value: Any, default: float) -> float:
-    try:
-        return float(str(value).strip())
     except (TypeError, ValueError):
         return default
 
