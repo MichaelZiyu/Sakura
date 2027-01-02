@@ -26,6 +26,7 @@ from app.core_host.plugin_application import PluginApplicationHost
 from app.core_host.real_chat import RealChatBoundary
 from app.core_host.runtime_logging import CORE_BRIDGE_PREFIX, install_runtime_logging
 from app.plugin_sdk.sakura_context import ContextRequest
+from app.storage.paths import StoragePaths
 from app.storage.runtime_roots import RuntimeRoots
 from app.storage.timeline import NewTimelineEntry, TimelineKind, TimelineStore
 
@@ -221,23 +222,41 @@ def chat(tmp_path: Path, request: pytest.FixtureRequest, monkeypatch, assistant_
     (user / "config").mkdir()
     _write_plugin(distribution)
     awareness = request.node.name == "test_environment_round_trip"
-    if awareness:
-        from app.storage.paths import StoragePaths
+    sampling = request.node.name == "test_screen_memory_live_plugin"
+    if awareness or sampling:
         source = Path(__file__).resolve().parents[2] / "plugins/builtin/sakura_screen_awareness"
         shutil.copytree(source, distribution / "plugins/builtin" / source.name, ignore=shutil.ignore_patterns("__pycache__"))
         config = StoragePaths(user).plugin_data_for("sakura.screen_awareness") / "config.json"
         config.parent.mkdir(parents=True, exist_ok=True)
-        config.write_text(json.dumps({"enabled": False, "onDemand": True, "windows": True,
+        config.write_text(json.dumps({"enabled": sampling, "onDemand": True, "windows": awareness,
                                       "terminal": str(tmp_path / "session.jsonl")}), encoding="utf8")
     if "hook_chat" in request.fixturenames:
         _write_hook_plugin(distribution)
     shutil.copytree(Path(__file__).resolve().parents[2] / "plugins" / "builtin" / "sakura_assistant", distribution / "plugins" / "builtin" / "sakura_assistant", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(Path(__file__).resolve().parents[2] / "plugins/builtin/sakura_model_openai_compatible", distribution / "plugins/builtin/sakura_model_openai_compatible", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(Path(__file__).resolve().parents[2] / "VERSION", distribution / "VERSION")
+    slot = {"serviceKey": "sakura.model.openai_compatible", "profileId": "fixture", "modelId": "fixture-model"}
+    codex = getattr(request, "param", None) == "codex"
+    if codex:
+        model = os.environ["SAKURA_TEST_CODEX_MODEL"]
+        source = Path(__file__).resolve().parents[2] / "plugins/builtin/sakura_model_codex"
+        shutil.copytree(source, distribution / "plugins/builtin" / source.name, ignore=shutil.ignore_patterns("__pycache__"))
+        config = StoragePaths(user).plugin_data_for("sakura.model.codex") / "config.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({"enabled": True, "model": model}), encoding="utf-8")
+        slot = {"serviceKey": "sakura.model.codex", "profileId": "local", "modelId": model}
     original_root = PluginDependencyRoots.verified_root
-    monkeypatch.setattr(PluginDependencyRoots, "verified_root", lambda self, plugin_id, *args, **kwargs: assistant_dependencies if plugin_id in {"sakura.assistant.default", "sakura.model.openai_compatible"} else original_root(self, plugin_id, *args, **kwargs))
+
+    def dependency_root(self, plugin_id, *args, **kwargs):
+        if plugin_id == "sakura.model.codex":
+            return Path("plugins/dependencies/sakura.model.codex").resolve()
+        if plugin_id in {"sakura.assistant.default", "sakura.model.openai_compatible"}:
+            return assistant_dependencies
+        return original_root(self, plugin_id, *args, **kwargs)
+
+    monkeypatch.setattr(PluginDependencyRoots, "verified_root", dependency_root)
     requests: list[dict[str, Any]] = []
-    reject_noninitial_system = getattr(request, "param", False)
+    reject_noninitial_system = getattr(request, "param", False) is True
 
     class ProviderHandler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:  # noqa: N802 - HTTP handler contract
@@ -257,12 +276,14 @@ def chat(tmp_path: Path, request: pytest.FixtureRequest, monkeypatch, assistant_
                 ensure_ascii=False,
             )
             response_message = {"role": "assistant", "content": content}
-            if any(message.get("content") in ("invoke image fixture", "invoke expired fixture") for message in requests[-1]["messages"]) and not any(message.get("role") == "tool" for message in requests[-1]["messages"]):
+            if any(str(message.get("content")).endswith(("invoke image fixture", "invoke expired fixture")) for message in requests[-1]["messages"]) and not any(message.get("role") == "tool" for message in requests[-1]["messages"]):
                 response_message = {"role": "assistant", "content": None, "tool_calls": [{"id": "call-image", "type": "function", "function": {"name": "fixture_image", "arguments": "{}"}}]}
+            if sampling and len(requests) <= 2:
+                response_message["content"] = '{"activities":[{"frame":1,"content":"编辑文档"}]}' if len(requests) == 1 else json.dumps({
+                    "add": [{"content": "准备报告"}], "delete": [], "update": []})
             if awareness:
                 if len(requests) == 1:
-                    response_message["content"] = json.dumps({"segments": [], "silent": True,
-                        "expectation": {"description": "等测试回答", "duration": 60}})
+                    response_message["content"] = json.dumps({"segments": [], "silent": True})
                 elif len(requests) == 2:
                     response_message = {"role": "assistant", "content": None, "tool_calls": [
                         {"id": "call-screen", "type": "function", "function": {"name": "capture_screen", "arguments": "{}"}}]}
@@ -286,11 +307,10 @@ def chat(tmp_path: Path, request: pytest.FixtureRequest, monkeypatch, assistant_
     registry = ToolRegistry()
     application = PluginApplicationHost(RuntimeRoots(distribution, user), GENERATION_ID, registry)
     provider_config = {"profiles": [{"profileId": "fixture", "base_url": f"http://127.0.0.1:{provider.server_port}/v1", "api_key": "LOCAL_TEST_KEY", "timeout_seconds": 5, "models": ["fixture-model", "fixture-vision"]}]}
-    from app.storage.paths import StoragePaths
     provider_path = StoragePaths(user).plugin_data_for("sakura.model.openai_compatible") / "config.json"
     provider_path.parent.mkdir(parents=True, exist_ok=True)
     provider_path.write_text(json.dumps(provider_config), encoding="utf-8")
-    application._host_services._model_slots._active_resolver = lambda: {"chat": {"serviceKey": "sakura.model.openai_compatible", "profileId": "fixture", "modelId": "fixture-model"}, "vision_chat": None}
+    application._host_services._model_slots._active_resolver = lambda: {"chat": dict(slot), "vision_chat": None}
     (user / "card.md").write_text("You are Sakura, a friendly language partner.", encoding="utf-8")
     session = AssistantSession(CharacterProfile("fixture", "Fixture", user, user / "card.md", ""), None, RuntimeLoopSettings(), "test")
     session.model_slots = application._host_services._model_slots._active_resolver()
@@ -317,7 +337,9 @@ def chat(tmp_path: Path, request: pytest.FixtureRequest, monkeypatch, assistant_
         assert application.wait_until_bound(timeout=5)
         snapshot = application.public_snapshot()
         expected_plugins = {PLUGIN_ID: "active", "sakura.assistant.default": "active", "sakura.model.openai_compatible": "active"}
-        if awareness:
+        if codex:
+            expected_plugins["sakura.model.codex"] = "active"
+        if awareness or sampling:
             expected_plugins["sakura.screen_awareness"] = "active"
             application.bind_chat_boundary(boundary)
         if "hook_chat" in request.fixturenames:
@@ -375,11 +397,12 @@ def test_manual_screens_keep_added_order_and_metadata_through_real_assistant(cha
     assert [part["image_url"]["url"] for part in content if part["type"] == "image_url"] == urls
     assert all(part["image_url"]["detail"] == "high" for part in content if part["type"] == "image_url")
     text = content[0]["text"]
-    assert "截图 1：3x2" in text and "截图 2：4x2" in text
-    assert text.index("right monitor") < text.index("left monitor")
-    assert "2026-08-18T01:02:04Z" in text and "2026-08-18T01:02:03Z" in text
+    assert text == "以下是我本次发送的内容。\n\n比较第一张和第二张截图"
     assert chat.send("after-screens", "继续聊聊")["name"] == "chat.completed"
-    assert all(url not in json.dumps(chat.requests[-1]) for url in urls)
+    messages = chat.requests[-1]["messages"]
+    assert [m["role"] for m in messages[-3:]] == ["user", "assistant", "user"]
+    assert [p["image_url"]["url"] for p in messages[-3]["content"] if p["type"] == "image_url"] == urls
+    assert str(messages).count("以下是我本次发送的内容。") == 1
 
 
 def test_real_plugin_content_reaches_provider_and_disabling_removes_it(
@@ -485,7 +508,7 @@ def test_required_plugin_callback_failure_stops_before_provider_and_assistant_hi
 
 
 @pytest.mark.parametrize("chat", [True], indirect=True)
-def test_plugin_context_and_proactive_history_survive_system_role_fallback(chat: _ChatFixture) -> None:
+def test_plugin_context_and_history_use_single_initial_system(chat: _ChatFixture) -> None:
     previous = "Previous proactive greeting"
     chat.timeline.append_many([NewTimelineEntry(
         entry_id="proactive-entry", turn_id="proactive-turn", character_id="fixture",
@@ -497,14 +520,11 @@ def test_plugin_context_and_proactive_history_survive_system_role_fallback(chat:
     terminal = chat.send("compatibility", "Let us practice Japanese.")
 
     assert terminal["name"] == "chat.completed", terminal
-    assert len(chat.requests) == 2
-    for text in (RULE, REFERENCE, previous):
-        before = next(item for item in chat.requests[0]["messages"] if text in str(item["content"]))
-        after = next(item for item in chat.requests[1]["messages"] if text in str(item["content"]))
-        assert before["role"] == "system"
-        assert after["role"] == "user"
-        assert before["content"] in after["content"]
-    assert sum(item["role"] == "system" for item in chat.requests[1]["messages"]) == 1
+    assert len(chat.requests) == 1
+    messages = chat.requests[0]["messages"]
+    assert [m["role"] for m in messages] == ["system", "assistant", "user"]
+    assert RULE in messages[0]["content"] and REFERENCE in messages[0]["content"]
+    assert messages[1]["content"] == previous
     assert chat.application.call_service(SERVICE_KEY, "inspect")["calls"] == 1
     assert [entry.kind for entry in chat.timeline.read_all("fixture")] == [
         TimelineKind.ASSISTANT, TimelineKind.HUMAN, TimelineKind.ASSISTANT,
@@ -542,7 +562,7 @@ def test_default_assistant_routes_large_attached_image_to_the_vision_slot(chat):
     response = chat.boundary.run_host_message("Describe this image.", image)
 
     assert response["reply"] == "一起练习吧。"
-    assert [item["model"] for item in chat.requests] == ["fixture-model", "fixture-vision"]
+    assert [item["model"] for item in chat.requests] == ["fixture-vision", "fixture-vision"]
     images = [part["image_url"]["url"] for item in chat.requests[-1]["messages"]
               if isinstance(item["content"], list) for part in item["content"]
               if part.get("type") == "image_url"]
@@ -665,6 +685,8 @@ def test_environment_round_trip(chat, tmp_path):
     (tmp_path / "session.jsonl").write_text(json.dumps({"summary": "build failed", "output": "private log"}) + "\n")
     terminal = chat.send("first-wait", "Test environment")
     assert terminal["payload"]["reply"]["segments"] == []
+    assert len(chat.requests) == 1
+    chat.send("followup", "再看看")
     deadline = time.monotonic() + 10
     while (len(chat.requests) < 3 or not host.chat.current()["idle"]) and time.monotonic() < deadline:
         time.sleep(.05)
@@ -674,26 +696,81 @@ def test_environment_round_trip(chat, tmp_path):
         assert {"capture_screen", "capture_window", "read_terminal_output", "fixture_image"} <= tools
         text = json.dumps(payload["messages"], ensure_ascii=False)
         assert "build failed" in text and "private log" not in text and "demo.txt" in text
-    assert "等测试回答" in json.dumps(chat.requests[1], ensure_ascii=False)
+    assert "再看看" in json.dumps(chat.requests[1], ensure_ascii=False)
     assert "data:image/jpeg" in json.dumps(chat.requests[2])
     assert host._host_services.artifact_count == 0
     assert not any(e.kind == TimelineKind.ASSISTANT for e in chat.timeline.read_all("fixture"))
-    # Drive a deterministic idle deadline through the same live plugin scope.
-    from plugins.builtin.sakura_screen_awareness.plugin import ScreenAwarenessRuntime
-    scope = host._manager._records["sakura.screen_awareness"].process._context
-    now = [0]
-    runtime = ScreenAwarenessRuntime(None, scope.get("sakura.host.chat"),
-        SimpleNamespace(get=lambda: {"enabled": False}), clock=lambda: now[0], draw=lambda: 0)
-    runtime.tick()
-    now[0] = 1800
-    runtime.tick()
-    deadline = time.monotonic() + 10
-    while (len(chat.requests) < 4 or not host.chat.current()["idle"]) and time.monotonic() < deadline:
-        time.sleep(.05)
-    runtime.close()
-    assert len(chat.requests) == 4
-    assert "空闲 1800 秒" in json.dumps(chat.requests[-1], ensure_ascii=False)
-    assert "build failed" in json.dumps(chat.requests[-1])
-    assert {tool["function"]["name"] for tool in chat.requests[-1]["tools"]} == tools
-    assert "blue square" in json.dumps(chat.requests[-1])
-    assert "data:image" not in json.dumps(chat.requests[-1])
+
+
+def test_screen_memory_live_plugin(chat):
+    import time
+    from app.plugin_sdk.sakura_assistant_contract import ScreenObservation
+    host = chat.application
+    host.screen._consume = lambda *args, **kw: ScreenObservation(
+        data_url="data:image/jpeg;base64,AAAA", width=1, height=1,
+        captured_at=datetime.now().astimezone().isoformat(), screen_name="fixture")
+    host.screen._emit = lambda name, payload: host.screen.complete({**payload, "resource": {"test": True}})
+    diagnostics = io.BytesIO()
+    bridge = install_runtime_logging(diagnostics)
+    try:
+        deadline = time.monotonic() + 16
+        while not host.memory.inspect("fixture")["working"] and time.monotonic() < deadline:
+            time.sleep(.05)
+    finally:
+        bridge.close()
+    assert len(chat.requests) == 2, diagnostics.getvalue().decode("utf8")
+    assert not chat.events
+    assert "data:image/jpeg" in str(chat.requests[0])
+    assert "编辑文档" in str(chat.requests[1]) and "data:image" not in str(chat.requests[1])
+    assert chat.send("after-reflection", "你好")["name"] == "chat.completed"
+    assert {p["model"] for p in chat.requests} == {"fixture-model"}
+    messages = chat.requests[-1]["messages"]
+    assert "准备报告" in messages[0]["content"] and "编辑文档" not in str(messages)
+    assert messages[-1]["content"] == "以下是我本次发送的内容。\n\n你好"
+
+
+def test_working_update_time_reaches_character_in_microsecond_order(chat):
+    old = datetime.fromisoformat("2026-01-01T12:00:00+00:00")
+    earlier = datetime.fromisoformat("2026-01-02T13:00:00.123455+01:00")
+    latest = datetime.fromisoformat("2026-01-02T12:00:00.123456+00:00")
+    chat.timeline.append_memory("fixture", "working", old, "继续写字")
+    chat.timeline.append_memory("fixture", "working", earlier, "整理资料")
+    seq = chat.timeline.read_memory("fixture", include_information=False)[0][0]
+    chat.timeline.apply_working("fixture", {"add": [], "delete": [], "update": [
+        {"id": seq, "content": None}]}, latest)
+    assert chat.send("working-time", "你好")["name"] == "chat.completed"
+    prompt = chat.requests[-1]["messages"][0]["content"]
+    assert "最后更新时间" in prompt and old.isoformat() not in prompt
+    assert f"[{earlier.isoformat()}] 整理资料\n[{latest.astimezone().isoformat()}] 继续写字" in prompt
+
+
+def test_image_only_restart_replays_original_and_preserves_memory(chat):
+    from app.storage.memory import MemorySystem
+    image = "data:image/png;base64,YWJj"
+    at = datetime.now().astimezone()
+    chat.timeline.append_memory("fixture", "working", at, "写字")
+    chat.timeline.append_memory("fixture", "information", at, "观察到白纸")
+    chat.boundary.run_host_message("", image)
+    assert chat.requests[-1]["messages"][-1]["content"][0]["text"] == "以下是我本次发送的内容。\n\n"
+    store = TimelineStore(chat.timeline.path)
+    store.initialize()
+    chat.boundary._timeline = store
+    restarted = MemorySystem.load(store, "fixture", debug=True)
+    assert restarted.working[0].time == at == restarted.history.information[0].time
+    assert [m.content["role"] for m in restarted.history.conversation] == ["user", "assistant"]
+    assert not restarted.raw_working
+    assert chat.send("replay", "新问题")["name"] == "chat.completed"
+    messages = chat.requests[-1]["messages"]
+    assert [m["role"] for m in messages] == ["system", "user", "assistant", "user"]
+    assert messages[0]["content"].index("You are Sakura") < messages[0]["content"].index("写字")
+    assert "观察到白纸" not in str(messages)
+    assert messages[1]["content"][0]["image_url"]["url"] == image
+    assert str(messages).count("新问题") == str(messages).count("以下是我本次发送的内容。") == 1
+    assert len(MemorySystem.load(store, "fixture").working) == 1
+    chat.application.memory.clear("fixture", "history.conversation")
+    assert chat.send("after-clear", "重新开始")["name"] == "chat.completed"
+    messages = chat.requests[-1]["messages"]
+    assert [m["role"] for m in messages] == ["system", "user"]
+    assert image not in str(messages) and "新问题" not in str(messages)
+    assert "写字" in messages[0]["content"] and "重新开始" in messages[-1]["content"]
+    assert any(entry.payload.get("text") == "新问题" for entry in store.read_all("fixture"))

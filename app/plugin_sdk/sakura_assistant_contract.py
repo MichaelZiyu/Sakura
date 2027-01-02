@@ -43,7 +43,6 @@ class ChatSegment:
 @dataclass(frozen=True)
 class ChatReply:
     segments: list[ChatSegment]
-    expectation: dict | None = None
 
     @property
     def text(self) -> str:

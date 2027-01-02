@@ -12,7 +12,7 @@ from app.core_host.visual_host import VisualControlResult
 from app.storage.timeline import TimelineKind
 from app.storage.runtime_roots import RuntimeRoots
 from tests.integration.test_context_plugin_chat import chat, GENERATION_ID, GENERATION_CREDENTIAL
-from tests.integration.test_visual_plugin_boundary import numeric_application
+from tests.integration.numeric_visual import numeric_application
 
 
 def test_slow_visual_parser_does_not_hold_chat_commit_release_or_next_admission(chat, tmp_path, monkeypatch):

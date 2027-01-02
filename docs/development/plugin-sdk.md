@@ -333,7 +333,7 @@ usage 接受模型返回的 `prompt_tokens/completion_tokens` 或 `input_tokens/
 | sakura.host.chat.state.changed | sessionId/characterId/characterName/idle；chat.current() |
 | sakura.host.chat.completed | characterId/turnId/cursor；Timeline 补读 |
 | sakura.host.chat.completed.v2 | 增加 operationId，供发起操作的插件关联 |
-| sakura.host.chat.reply.ready | 普通轮成功提交后的 sessionId、interactionRevision、operationId、hasSpeech、expectation，包含沉默轮 |
+| sakura.host.chat.reply.ready | 普通轮成功提交后的 sessionId、interactionRevision、operationId、hasSpeech，包含沉默轮 |
 | sakura.host.chat.presentation.completed / cancelled | 桌面完成或放弃播放的 operationId |
 | sakura.host.chat.request.started | 用户对话开始，供提前准备资源 |
 | sakura.host.tts.started/ended | 实际播放身份及可信的历史段落关联 |

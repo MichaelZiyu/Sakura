@@ -19,7 +19,7 @@ from sakura_assistant.llm.chat_reply import (
     sanitize_reply_tones,
 )
 from sakura_assistant.diagnostics import diagnostic_attributes, log_event
-from sakura_assistant.llm.prompt_templates import build_segmented_reply_instruction
+from sakura_assistant.llm.prompts.recipes import build_segmented_reply_instruction
 from sakura_assistant.agent.trace import (
     AgentTraceRecorder,
     MessageProvenance,

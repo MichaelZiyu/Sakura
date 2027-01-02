@@ -123,7 +123,10 @@ class ContextOrchestrator:
         check_cancelled(cancel_checker)
         if self.history is not None:
             request = replace(request, recent_messages=_recent_context_messages([*self.history.recent_messages(), *messages]))
-        fragments = [*_builtin_fragments(request), *session_fragments]
+        builtin = _builtin_fragments(request)
+        if request.human_entry_id:
+            builtin = [fragment for fragment in builtin if fragment.fragment_id != "runtime.time"]
+        fragments = [*builtin, *session_fragments]
         fragments.extend(_collect_provider_fragments(
             request, turn.providers if turn else providers,
             turn=turn, cancel_checker=cancel_checker,

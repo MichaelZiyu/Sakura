@@ -30,16 +30,9 @@ class ReplySegment(BaseModel):
         return value if isinstance(value, dict) else None
 
 
-class Expectation(BaseModel):
-    model_config = ConfigDict(strict=True, str_strip_whitespace=True, extra="forbid")
-    description: str = Field(min_length=1, max_length=512)
-    duration: int = Field(gt=0, le=5184000)
-
-
 class ReplyOutput(BaseModel):
     segments: list[ReplySegment]
     silent: bool = Field(default=False, strict=True)
-    expectation: Expectation | None = None
 
     @model_validator(mode="after")
     def validate_speech(self):

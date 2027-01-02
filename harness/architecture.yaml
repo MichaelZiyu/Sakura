@@ -78,6 +78,7 @@ nodes:
       - app/core_host/lifecycle_history.py
       - app/core_host/mobile_host.py
       - app/core_host/real_chat.py
+      - app/core_host/reply_projection.py
       - app/core_host/tools.py
   host-media:
     name: 媒体与表现

@@ -62,7 +62,7 @@ def parse_chat_reply_result(content: str) -> ChatReplyParseResult:
     segments = [segment for segment, _issue in parsed]
     has_language_issue = any(issue for _segment, issue in parsed)
     return ChatReplyParseResult(
-        ChatReply(segments, output.expectation.model_dump() if output.expectation else None),
+        ChatReply(segments),
         ok=not has_language_issue,
         needs_retry=has_language_issue,
         repaired=repaired,
@@ -98,7 +98,7 @@ def sanitize_reply_tones(reply: ChatReply, allowed_tones: list[str] | None) -> C
             changed = True
         else:
             new_segments.append(segment)
-    return ChatReply(new_segments, reply.expectation) if changed else reply
+    return ChatReply(new_segments) if changed else reply
 
 
 def _build_segment(text: str, tone: str, translation: str, portrait: str, control: dict | None = None) -> tuple[ChatSegment, bool]:

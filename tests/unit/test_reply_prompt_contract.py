@@ -104,12 +104,10 @@ def test_provider_reply_contract_keeps_visual_controls_across_reply_paths(monkey
         assert parsed["state"] == {"key": key}
 
 
-def test_silence_is_explicit_and_can_renew_expectation():
+def test_silence_is_explicit():
     from sakura_assistant.llm.chat_reply import parse_chat_reply_result
-    wait = {"description": "等回答", "duration": 300}
-    data = {"segments": [], "silent": True, "expectation": wait}
+    data = {"segments": [], "silent": True}
     result = parse_chat_reply_result(json.dumps(data))
-    assert result.ok and not result.reply.segments and result.reply.expectation == wait
-    for bad in [{"segments": []}, dict(data, silent=False), dict(data, segments=[{"ja": "はい", "zh": "好"}]),
-                *(dict(data, expectation=dict(wait, duration=x)) for x in [0, -1, True, 1.2])]:
+    assert result.ok and not result.reply.segments
+    for bad in [{"segments": []}, dict(data, silent=False), dict(data, segments=[{"ja": "はい", "zh": "好"}])]:
         assert parse_chat_reply_result(json.dumps(bad)).needs_retry

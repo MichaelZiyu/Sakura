@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from threading import Lock
@@ -37,13 +38,8 @@ from sakura_assistant.diagnostics import (
     log_event,
     summarize_messages,
 )
-from sakura_assistant.agent.runtime_limits import (
-    MAX_TOOL_RESULT_CHARS,
-    ProgressCallback,
-    RuntimeLoopSettings,
-    normalize_runtime_loop_settings,
-)
-from sakura_assistant.llm.prompt_templates import (
+from sakura_assistant_contract import RuntimeLoopSettings, normalize_runtime_loop_settings
+from sakura_assistant.llm.prompts.recipes import (
     build_agent_reply_protocol,
     build_context_acquisition_strategy,
     build_event_system_prompt,
@@ -58,6 +54,9 @@ from sakura_context import (
     PromptRecipe,
     PromptSection,
 )
+
+MAX_TOOL_RESULT_CHARS = 6000
+ProgressCallback = Callable[[AgentProgress], None]
 
 _VISUAL_OBSERVATION_REPLY_INSTRUCTION = """
 本轮消息包含图片时，最终 JSON 除 segments 外，必须额外包含顶层 visual_observation。
@@ -93,7 +92,9 @@ class AgentRuntime:
         character_name: str = "",
         strict_provider_errors: bool = False,
         agent_trace_recorder: AgentTraceRecorder | None = None,
+        triggered: bool = False,
     ) -> None:
+        self.triggered = triggered
         self.api_client = api_client
         self.vision_api_client = vision_api_client
         self.system_prompt = system_prompt
@@ -313,6 +314,7 @@ class AgentRuntime:
         provider_messages = self.context_orchestrator.messages_for_snapshot(
             repair_messages, repair_snapshot
         )
+        repair_prompt_build, provider_messages = self._dialogue_request(repair_prompt_build, provider_messages)
         try:
             repaired_turn = repair_client.complete_with_tools(
                 repair_prompt_build.system_prompt,
@@ -452,6 +454,25 @@ class AgentRuntime:
             ))
             yield
 
+    def _dialogue_request(self, prompt, messages):
+        if not self.triggered:
+            return prompt, messages
+        # Keep the marker out of persisted history and plugin queries, including tool steps.
+        for index, message in enumerate(messages):
+            source = message_provenance(message)
+            if source and source.human_entry_id and source.kind in {"user_input", "observation_input"}:
+                content = message["content"]
+                prefix = "以下是我本次发送的内容。\n\n"
+                if isinstance(content, list):
+                    first, *images = content
+                    content = [{**first, "text": prefix + first["text"]}, *images]
+                else:
+                    content = prefix + content
+                messages[index] = {**message, "content": content}
+                break
+        system = "\n\n".join(filter(None, (prompt.system_prompt, prompt.runtime_context)))
+        return replace(prompt, system_prompt=system, runtime_context=""), messages
+
     def _run_tool_loop(
         self,
         messages: list[ChatMessage],
@@ -510,6 +531,7 @@ class AgentRuntime:
             )
             prompt_build = self.prompt_runtime.with_snapshot(static_prompt, snapshot)
             provider_messages = self.context_orchestrator.messages_for_snapshot(working_messages, snapshot)
+            prompt_build, provider_messages = self._dialogue_request(prompt_build, provider_messages)
             self._record_prompt_inspection(prompt_build.inspection)
             dialogue_temperature, dialogue_extra_params = request_client.resolve_dialogue_params()
             try:
@@ -559,7 +581,7 @@ class AgentRuntime:
                     severity="debug",
                 )
                 reply, visual_observation = self._parse_reply_and_visual_observation(
-                    prompt_build.system_prompt,
+                    static_prompt.system_prompt if self.triggered else prompt_build.system_prompt,
                     working_messages,
                     turn.content,
                     context_request=request,

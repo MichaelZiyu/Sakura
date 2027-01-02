@@ -31,6 +31,31 @@ from .llm.prompts.blocks import with_desktop_pet_context
 from .history import PagedHistory
 
 
+DIALOGUE = """以下是你的角色设定，描述了你的身份、性格、表达方式以及其他角色信息。
+
+{character_card}
+
+以下是你的工作记忆，记录了你根据屏幕观察对用户行为和意图的推测。方括号内是每条记忆的最后更新时间，按时间从早到晚排列。
+
+{working}
+
+这些推测可能有偏差，也可能已经过时。请结合更新时间判断它们与当前对话的关系，不要把推测当成用户亲口说过的话。
+
+接下来是你与用户之间的历史对话，按时间顺序排列，可能包含图片。历史对话之后会单独标明用户本次发送的消息。
+
+请结合角色设定、工作记忆和历史对话，理解用户本次输入，自行决定如何回应。"""
+
+
+def current_input(text, observations):
+    if not observations:
+        return {"role": "user", "content": text}
+    return {"role": "user", "content": [
+        {"type": "text", "text": text},
+        *({"type": "image_url", "image_url": {"url": image.data_url, "detail": SCREEN_OBSERVATION_IMAGE_DETAIL}}
+          for image in observations),
+    ]}
+
+
 class AssistantError(RuntimeError):
     def __init__(self, code):
         super().__init__(code)
@@ -359,7 +384,12 @@ class AssistantPlugin:
                     return tuple(ContextFragment(**item) for item in contexts.collect(registration_id, asdict(context_request)))
                 providers.append(ContextProviderContribution(provider_id=row["providerId"], description=row["description"], order=row["order"],
                     enabled=row["enabled"], scope=row["scope"], failure_policy=row["failurePolicy"], plugin_id=row["pluginId"], build_context=collect))
-            runtime = AgentRuntime(client, with_desktop_pet_context(character["systemPrompt"]),
+            memory = request.get("memory")
+            persona = with_desktop_pet_context(character["systemPrompt"])
+            if memory is not None:
+                persona = DIALOGUE.format(character_card=character["systemPrompt"], working=memory["working"])
+                client = vision_client or client
+            runtime = AgentRuntime(client, persona, triggered=memory is not None,
                 reply_tones=character["replyTones"], character_id=character["id"], character_name=character["displayName"],
                 tools=RemoteTools(self.context, operation), context_providers=providers, strict_provider_errors=True, vision_api_client=vision_client,
                 runtime_loop_settings=RuntimeLoopSettings(**request["session"]["loopSettings"]), agent_trace_recorder=trace)
@@ -374,12 +404,19 @@ class AssistantPlugin:
                     result = runtime.handle_event(AgentEvent(type=value["type"], payload=value["payload"]),
                         cancel_checker=operation.check, progress_callback=progress)
                 else:
-                    history = PagedHistory(self.context.get("sakura.host.timeline"), character["id"], request["historyCursor"], datetime.fromisoformat(request["historyNow"]), cancel_checker=operation.check)
-                    runtime.context_orchestrator.history = history
                     attachment = request.get("attachment")
                     message = {"role": "user", "content": request["message"]}
                     observations = tuple(ScreenObservation(**item) for item in attachment["observations"]) if attachment else ()
-                    if attachment:
+                    if memory is not None:
+                        previous = memory["conversation"]
+                        message = current_input(request["message"], observations)
+                    else:
+                        history = PagedHistory(self.context.get("sakura.host.timeline"), character["id"],
+                                               request["historyCursor"], datetime.fromisoformat(request["historyNow"]),
+                                               cancel_checker=operation.check)
+                        runtime.context_orchestrator.history = history
+                        previous = history.proactive_messages()
+                    if attachment and memory is None:
                         builder = (build_manual_screen_observation_batch_user_message
                                    if attachment.get("source") == "manual" else build_screen_observation_batch_user_message)
                         message = builder(request["message"], observations)
@@ -387,7 +424,7 @@ class AssistantPlugin:
                         entry_ids=tuple(request["entryIds"]), human_entry_id=request.get("humanEntryId", ""),
                         observation_entry_ids=tuple(request.get("observationEntryIds", ())),
                         runtime_items=tuple({"kind": "image_input", "width": item.width, "height": item.height, "detail": SCREEN_OBSERVATION_IMAGE_DETAIL} for item in observations))
-                    result = runtime.handle_user_message([*history.proactive_messages(), message], cancel_checker=operation.check, progress_callback=progress)
+                    result = runtime.handle_user_message([*previous, message], cancel_checker=operation.check, progress_callback=progress)
                 operation.check()
                 payload = {"reply": asdict(result.reply), "actions": [asdict(action) for action in result.actions], "visual_observation": result.visual_observation,
                            "toolImages": runtime.tools.images}

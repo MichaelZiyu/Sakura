@@ -409,6 +409,10 @@ class RealChatBoundary:
             stage = "timeline_read"
             try:
                 history_cursor = timeline.latest_cursor(str(character.id))
+                memory = None
+                if not is_update_event and source_plugin_id is None:
+                    from app.storage.memory import MemorySystem
+                    memory = MemorySystem.load(timeline, str(character.id), include_information=False).dialogue()
             except Exception as error:
                 raise _BoundaryFailure("TIMELINE_READ_FAILED", "Chat history could not be read", False) from error
             stage = "input_prepare"
@@ -468,23 +472,23 @@ class RealChatBoundary:
                     logging.getLogger(__name__).warning("对话开始通知未发出", exc_info=True)
             result = assistant.run_turn({"operationId": operation_id, "session": session_descriptor,
                 "turnId": turn_id, "message": message, "event": dict(proactive_event) if proactive_event else None,
-                "historyCursor": history_cursor, "historyNow": history_now.isoformat(),
+                "memory": memory, "historyCursor": history_cursor, "historyNow": history_now.isoformat(),
                 "attachment": asdict(screen_attachment) if screen_attachment is not None else None,
                 "entryIds": [entry.entry_id for entry in input_entries],
                 "humanEntryId": next((entry.entry_id for entry in input_entries if entry.kind is TimelineKind.HUMAN), ""),
                 "observationEntryIds": [entry.entry_id for entry in input_entries if entry.kind is TimelineKind.OBSERVATION]},
                 cancel_checker=execution.cancel.throw_if_cancelled)
             stage = "reply_processing"
-            from app.core_host.assistant_adapter import AssistantFailure, apply_visual_reply
+            from app.core_host.assistant_adapter import AssistantFailure
+            from .reply_projection import bind_visual_controls, project_reply
             if run_hook is not None:
                 from app.plugin_sdk.sakura_assistant_contract import ChatReply, ChatSegment
                 stage = "chat.before_commit"
                 value = run_hook(stage, {"segments": [asdict(segment) for segment in result.reply.segments]},
                                  hook_context, cancel_checker=execution.cancel.throw_if_cancelled)
-                result.reply = ChatReply([ChatSegment(**segment) for segment in value["segments"]],
-                                         getattr(result.reply, "expectation", None))
+                result.reply = ChatReply([ChatSegment(**segment) for segment in value["segments"]])
                 stage = "reply_processing"
-            result.reply = apply_visual_reply(result.reply, visual_binding)
+            result.reply = bind_visual_controls(result.reply, visual_binding)
             execution.cancel.throw_if_cancelled()
             allowed_action_types = {"tool_call", "event"} if is_update_event else {"tool_call"}
             if any(
@@ -504,7 +508,7 @@ class RealChatBoundary:
                 except Exception:
                     pass
             execution.cancel.throw_if_cancelled()
-            segments = _project_reply(getattr(result, "reply", None))
+            segments = project_reply(result.reply)
             semantic_observation_entry = None
             tool_images = getattr(result, "tool_images", [])
             if screen_attachment is not None or tool_images:
@@ -516,7 +520,7 @@ class RealChatBoundary:
                 if semantic_observation is not None:
                     attached = screen_attachment.observations if screen_attachment else ()
                     captured_at = attached[0].captured_at if attached else tool_images[0]["capturedAt"]
-                    source = tool_images[0]["source"] if tool_images else ("定时截图" if source_plugin_id else "手动附件")
+                    source = tool_images[0]["source"] if tool_images else ("插件截图" if source_plugin_id else "手动附件")
                     semantic_observation_entry = NewTimelineEntry(
                         entry_id=uuid.uuid4().hex,
                         turn_id=turn_id,
@@ -669,10 +673,9 @@ class RealChatBoundary:
                         plugin_application.emit_event("sakura.host.chat.reply.ready", {
                             "sessionId": turn_session_id, "interactionRevision": turn_revision,
                             "operationId": operation_id, "hasSpeech": bool(segments) and emit is not None,
-                            "expectation": getattr(result.reply, "expectation", None),
                         })
                     except Exception:
-                        logging.getLogger(__name__).warning("回复计时通知未发出", exc_info=True)
+                        logging.getLogger(__name__).warning("回复提交通知未发出", exc_info=True)
                 if plugin_application is not None and completed_fact is not None:
                     legacy_fact = {key: value for key, value in completed_fact.items() if key != "operationId"}
                     for event_name, fact in (
@@ -1309,57 +1312,6 @@ def _prepare_runtime_timeline(app_root: Path) -> TimelineStore:
     store = TimelineStore(paths.timeline_database())
     store.initialize()
     return store
-
-
-def _project_reply(reply: object) -> list[dict[str, object]]:
-    from app.core.runtime_log import log_event
-    from app.plugin_sdk.sakura_visual_control import validate_visual_control
-    raw_segments = getattr(reply, "segments", None)
-    if not isinstance(raw_segments, list):
-        raise _BoundaryFailure("INVALID_CHAT_REPLY", "Assistant reply was invalid", False)
-    projected: list[dict[str, object]] = []
-    for segment_index, segment in enumerate(raw_segments):
-        values = (
-            getattr(segment, "text", None),
-            getattr(segment, "translation", None),
-            getattr(segment, "tone", None),
-            getattr(segment, "portrait", None),
-            getattr(segment, "suppress_tts", None),
-        )
-        if not all(isinstance(value, str) for value in values[:4]) or not isinstance(values[4], bool):
-            raise _BoundaryFailure("INVALID_CHAT_REPLY", "Assistant reply was invalid", False)
-        projected.append(
-            {
-                "text": values[0],
-                "translation": values[1],
-                "tone": values[2],
-                "portrait": values[3],
-                "suppressTts": values[4],
-            }
-        )
-        control = getattr(segment, "control", None)
-        if control is not None:
-            try:
-                projected[-1]["control"] = validate_visual_control(control)
-            except ValueError:
-                log_event("Visual", "表现控制无效，保留文字回复", {
-                    "reason_code": "VISUAL_CONTROL_INVALID", "stage": "visual.reply.project",
-                    "segment_index": segment_index,
-                }, event="visual.control.failed", severity="warning")
-    # Optional controls must not make a valid text reply exceed Timeline's
-    # record limit. Prefer dropping visual data to losing the completed turn.
-    import json
-    from app.storage.timeline import MAX_PAYLOAD_BYTES
-    if len(json.dumps({"segments": projected}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > MAX_PAYLOAD_BYTES:
-        removed = sum("control" in segment for segment in projected)
-        for segment in projected:
-            segment.pop("control", None)
-        if removed:
-            log_event("Visual", "表现控制超过回复大小限制，保留文字回复", {
-                "reason_code": "VISUAL_CONTROL_TOO_LARGE", "stage": "visual.reply.project",
-                "segment_count": removed, "limit_bytes": MAX_PAYLOAD_BYTES,
-            }, event="visual.control.failed", severity="warning")
-    return projected
 
 
 def _classify_error(error: BaseException) -> tuple[str, str, bool]:

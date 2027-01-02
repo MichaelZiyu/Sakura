@@ -219,7 +219,7 @@ def test_visual_selection_reports_saved_preference_when_runtime_rebind_fails(tmp
     from app.config.character_loader import CharacterRegistry
     from app.core_host.character_settings import CharacterSettingsBoundary
     from app.plugins.host_services import HOST_CALLER, HOST_CALLER_SCOPE
-    from tests.integration.test_visual_plugin_boundary import numeric_application
+    from tests.integration.numeric_visual import numeric_application
 
     with numeric_application(tmp_path) as (application, package, _):
         manifest_path = package / "character.json"
@@ -269,7 +269,7 @@ def test_visual_selection_reserves_idle_chat_while_validating_resource(tmp_path,
     from app.core_host.character_settings import CharacterSettingsBoundary
     from app.core_host.real_chat import ChatTurnInput, RealChatBoundary, RealChatRejection
     from app.plugins.host_services import HOST_CALLER, HOST_CALLER_SCOPE
-    from tests.integration.test_visual_plugin_boundary import numeric_application
+    from tests.integration.numeric_visual import numeric_application
 
     with numeric_application(tmp_path) as (application, package, _):
         manifest_path = package / "character.json"

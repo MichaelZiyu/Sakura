@@ -1660,12 +1660,10 @@ def test_real_core_local_provider_completed_projection_and_history(tmp_path: Pat
         assert started.turn_id != human.turn_id == assistant.turn_id
         assert human.payload["text"] == "ただいま"
         assert assistant.payload["segments"][0]["text"] == "おかえり。"
-        assert any(
-            message["role"] == "system"
-            and started.payload["text"] in message["content"]
-            and started.created_at in message["content"]
-            for message in _ProviderHandler.requests[-1]["messages"]
-        )
+        messages = _ProviderHandler.requests[-1]["messages"]
+        assert [m["role"] for m in messages] == ["system", "user"]
+        assert started.payload["text"] not in messages[0]["content"]
+        assert messages[-1]["content"] == "以下是我本次发送的内容。\n\nただいま"
         history_page = _exchange(
             process,
             _request(
@@ -1808,7 +1806,9 @@ def test_cancel_interrupts_blocked_provider_read_with_one_terminal(tmp_path: Pat
         )
         started = _read(process)
         assert started["name"] == "chat.started"
-        assert _ProviderHandler.received.wait(3), _stderr_text(process)
+        # Wait for cold provider initialization before exercising cancellation.
+        # Keep the separate terminal and process-exit deadlines below.
+        assert _ProviderHandler.received.wait(10), _stderr_text(process)
 
         _send(
             process,
@@ -2017,7 +2017,9 @@ def test_shutdown_during_blocked_provider_read_drains_terminal_and_process(tmp_p
             ),
         )
         assert _read(process)["name"] == "chat.started"
-        assert _ProviderHandler.received.wait(3), _stderr_text(process)
+        # Wait for cold provider initialization before exercising cancellation.
+        # Keep the separate terminal and process-exit deadlines below.
+        assert _ProviderHandler.received.wait(10), _stderr_text(process)
 
         _send(process, _request("shutdown-active", "system.shutdown", {}))
         frames = [_read(process), _read(process), _read(process)]
@@ -2056,7 +2058,9 @@ def test_eof_during_blocked_provider_read_drains_terminal_and_process(tmp_path: 
             ),
         )
         assert _read(process)["name"] == "chat.started"
-        assert _ProviderHandler.received.wait(3), _stderr_text(process)
+        # Wait for cold provider initialization before exercising cancellation.
+        # Keep the separate terminal and process-exit deadlines below.
+        assert _ProviderHandler.received.wait(10), _stderr_text(process)
         assert process.stdin is not None
         process.stdin.close()
 

@@ -14,13 +14,10 @@ from tests.model_fixture import LocalModelClient, mock_http
 from sakura_assistant.agent.actions import AgentEvent
 from sakura_assistant.agent.runtime import (
     AgentRuntime,
+    MAX_TOOL_RESULT_CHARS,
     _redact_tool_result_for_model,
 )
 from sakura_cancellation import CancellationToken, OperationCancelled
-from sakura_assistant.agent.runtime_limits import (
-    MAX_TOOL_RESULT_CHARS,
-    RuntimeLoopSettings,
-)
 from sakura_tools import Tool, ToolRegistry
 from sakura_tools import ToolExecutionResult
 from sakura_assistant.llm.api_client import (
@@ -31,7 +28,7 @@ from sakura_assistant.llm.api_client import (
     AssistantModelClient,
     DialogueSettings,
 )
-from sakura_assistant_contract import ChatReply, ChatSegment
+from sakura_assistant_contract import ChatReply, ChatSegment, RuntimeLoopSettings
 
 
 def _dummy_system_prompt() -> str:
