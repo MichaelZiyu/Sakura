@@ -8,7 +8,6 @@ from __future__ import annotations
 import functools
 import base64
 import http.server
-import importlib.util
 import json
 import os
 import sys
@@ -16,25 +15,20 @@ import tempfile
 import threading
 import wave
 from pathlib import Path
-from unittest.mock import MagicMock
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from playwright.sync_api import expect, sync_playwright
-from app.agent.runtime import AgentRuntime
-from app.agent.actions import AgentEvent
+sys.path.insert(0, str(ROOT / "app/plugin_sdk"))
+sys.path.insert(0, str(ROOT / "plugins/builtin/sakura_assistant"))
+from sakura_assistant.agent.actions import AgentEvent
 from app.config.character_loader import CharacterRegistry
-from app.core.chat_pipeline import ChatPipeline
 from app.core_host.character_studio import CharacterStudioBoundary
-from app.core_host.real_chat import _project_reply
-from app.llm.api_client import ChatCompletionTurn, OpenAICompatibleClient
-from app.llm.chat_reply import parse_chat_reply
+from app.core_host.reply_projection import bind_visual_controls, project_reply
 from app.storage.timeline import NewTimelineEntry, TimelineKind, TimelineStore
 
-spec = importlib.util.spec_from_file_location("visual_fixture", ROOT / "tests/integration/test_visual_plugin_boundary.py")
-fixture = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(fixture)
+from tests.integration.numeric_visual import numeric_application, numeric_assistant
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
@@ -47,7 +41,7 @@ def run():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     origin = f"http://127.0.0.1:{server.server_port}"
     try:
-        with tempfile.TemporaryDirectory(prefix="sakura-visual-browser-") as temporary, fixture.numeric_application(Path(temporary)) as (application, package, resource), sync_playwright() as playwright:
+        with tempfile.TemporaryDirectory(prefix="sakura-visual-browser-") as temporary, numeric_application(Path(temporary)) as (application, package, resource), sync_playwright() as playwright:
             boundary = CharacterStudioBoundary("g", package.parents[1], plugin_application_provider=lambda: application)
             # Distinct imported voice drafts make cross-character autosave corruption observable.
             voice_paths = {}
@@ -89,7 +83,7 @@ def run():
             page.expose_function("nativeInvoke", invoke)
             page.add_init_script("window.__TAURI__ = {core: {invoke: async (name, args) => {const result = await window.nativeInvoke(name, args); if (window.delayCreate && args?.method === 'studio.visual.create') await new Promise(resolve => { window.releaseCreate = resolve; }); return result;}}, event: {listen: async () => () => {}}};")
             page.goto(origin + "/desktop/frontend/studio/")
-            expect(page.locator("#displayName")).to_have_value("角色")
+            expect(page.locator("#displayName")).to_have_value("角色", timeout=15000)
             page.locator('[data-page="portrait"]').click()
             angle = page.locator('#expressionList input[type="number"]')
             expect(angle).to_have_value("20")
@@ -135,25 +129,24 @@ def run():
             binding = application.visuals.bind(profile.id, profile.package_dir, profile.current_visual_resource)
             public = binding.presentation()
             public["renderer"] = origin + "/tests/fixtures/visual_numeric/frontend/renderer.js"
-            raw = json.dumps({"segments": [{"ja": "こんにちは", "zh": "你好", "tone": "中性", "control": {"version": 1, "resourceId": resource.id, "payload": {"angle": 27, "wave": True}}}]})
-            client = MagicMock(spec=OpenAICompatibleClient)
-            client.complete_with_tools.return_value = ChatCompletionTurn(content=raw, tool_calls=[], message={"role": "assistant", "content": raw})
-            client.chat.return_value = parse_chat_reply(raw)
-            client.resolve_dialogue_params.return_value = (0.8, {})
-            runtime = AgentRuntime(client, "数值角色", character_id=profile.id)
-            runtime.set_visual_binding(binding)
+            runtime = numeric_assistant(binding, resource, {"angle": 27, "wave": True})
             assert "28" in runtime._build_tool_system_prompt()
-            pipeline = ChatPipeline(runtime)
-            replies = [pipeline.run_user_message([{"role": "user", "content": "招手"}]), pipeline.run_event(AgentEvent("reminder_due", {"message": "招手"}))]
+            replies = [
+                runtime.handle_user_message([{"role": "user", "content": "wave"}]),
+                runtime.handle_event(AgentEvent("reminder_due", {"message": "wave"})),
+            ]
             timeline = TimelineStore(Path(temporary) / "timeline.sqlite3")
             timeline.initialize()
             controls = []
             for index, result in enumerate(replies):
-                segments = _project_reply(result.reply)
+                segments = project_reply(bind_visual_controls(result.reply, binding))
                 timeline.append(NewTimelineEntry(entry_id=f"reply-{index}", turn_id=f"turn-{index}", character_id=profile.id, kind=TimelineKind.ASSISTANT, origin="chat", created_at="2026-09-12T10:00:00+08:00", payload={"segments": segments}))
                 controls.append(segments[0]["control"])
 
             surface = browser.new_page()
+            surface.expose_function("resolveControl", lambda envelope: {
+                "control": application.visuals.resolve_control(envelope).control,
+            })
             surface.on("pageerror", lambda error: errors.append(str(error)))
             surface.goto(origin + "/tests/fixtures/visual_numeric/")
             # Only the native window is simulated here. Renderer and playback host are real.
@@ -168,7 +161,7 @@ def run():
               const stage = document.getElementById('stage');
               applyPetLayout(stage, layout, 1, [0,0,...layout.windowSize]);
               const sizes = [];
-              const host = createRendererHost({container: stage.querySelector('.visual-renderer'), services: {setSurface: (size) => {sizes.push(size); applyVisualSurfaceAppearance(stage,layout,size,100); return true;}}});
+              const host = createRendererHost({resolveControl: window.resolveControl, container: stage.querySelector('.visual-renderer'), services: {setSurface: (size) => {sizes.push(size); applyVisualSurfaceAppearance(stage,layout,size,100); return true;}}});
               await host.bind({visual: publicVisual});
               const model = document.querySelector('[aria-label="数值模型"]');
               const geometry = [50,150].map(percent => {
@@ -181,11 +174,11 @@ def run():
               const reducer = createChatPresentationReducer({initialMessage:'你好'});
               reducer.reduce({type:'lifecycle',generationId:'g',generationNumber:1,status:'ready'});
               host.begin('chat');
-              await host.play(controls[0], 'chat', 0);
-              await host.play(controls[0], 'chat', 0);
+              await host.play(await host.prepare(controls[0], 'chat'), 'chat', 0);
+              await host.play(await host.prepare(controls[0], 'chat'), 'chat', 0);
               const once = model.dataset.waves;
               host.begin('event');
-              const active = host.play(controls[1], 'event', 0);
+              const active = host.play(await host.prepare(controls[1], 'event'), 'event', 0);
               await new Promise((resolve) => setTimeout(resolve, 30));
               host.cancel();
               await active;

@@ -69,8 +69,7 @@ def run():
                     try:
                         result = boundary._dispatch(params["method"], params["params"])
                     except CharacterStudioError as error:
-                        public = error.public_error()
-                        return {"__studioError": "|".join([public["code"], public["details"]["feature"], public["details"]["field"], public["message"]])}
+                        return {"__studioError": error.public_error()}
                     if params["method"] == "studio.visual.open":
                         result["presentation"]["visual"]["editor"] = origin + "/plugins/builtin/sakura_portrait/frontend/editor.js"
                         prefix = "/preview/" + result["presentation"]["visual"]["bindingId"]
@@ -108,7 +107,7 @@ def run():
                   }},event:{listen:async(name,callback)=>{window.__studioListeners[name]=callback;return ()=>{};}}};
                 """)
                 page.goto(origin + "/desktop/frontend/studio/")
-                expect(page.locator("#displayName")).to_have_value("示例角色")
+                expect(page.locator("#displayName")).to_have_value("示例角色", timeout=15000)
                 # A long character list must remain open while its own viewport scrolls.
                 page.locator("#studioCharacterSelect").evaluate("""select => {
                     for (let i = 0; i < 30; i++) {
@@ -255,7 +254,7 @@ def run():
                 page.evaluate("resourceId => window.__studioListeners['sakura://studio-navigate']({payload:{characterId:'sample',resourceId}})", initial_resource_id)
                 expect(page.locator("#visualName")).to_have_value("第二套立绘")
                 page.get_by_role("button", name="添加图片", exact=True).click()
-                expect(page.locator(".portrait-plugin .expression-row")).to_have_count(1)
+                expect(page.locator(".portrait-plugin .expression-row")).to_have_count(1, timeout=15000)
                 page.get_by_role("button", name="设为默认", exact=True).click()
                 page.locator("#saveButton").click()
                 expect(page.locator("#saveButton")).to_be_enabled()

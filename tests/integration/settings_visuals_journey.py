@@ -4,7 +4,6 @@ Only native transport/lifecycle and unrelated settings sections are simulated.
 """
 import functools
 import http.server
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -12,14 +11,12 @@ import sys
 import tempfile
 import threading
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from playwright.sync_api import expect, sync_playwright
 from app.core_host.character_settings import CharacterSettingsBoundary
 
-spec = importlib.util.spec_from_file_location("fixture", ROOT / "tests/integration/test_visual_plugin_boundary.py")
-fixture = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(fixture)
+from tests.integration.numeric_visual import numeric_application
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
@@ -32,7 +29,7 @@ def run():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     origin = f"http://127.0.0.1:{server.server_port}"
     try:
-        with tempfile.TemporaryDirectory(prefix="sakura-settings-visuals-") as temporary, fixture.numeric_application(Path(temporary)) as (application, package, resource), sync_playwright() as playwright:
+        with tempfile.TemporaryDirectory(prefix="sakura-settings-visuals-") as temporary, numeric_application(Path(temporary)) as (application, package, resource), sync_playwright() as playwright:
             path = package / "character.json"
             manifest = json.loads(path.read_text())
             manifest["visuals"]["resources"][0]["name"] = "日常形态"
