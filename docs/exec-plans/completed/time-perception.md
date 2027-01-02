@@ -4,7 +4,7 @@
 
 ## 开工时的现状与入口
 
-- [屏幕感知策略](../../../plugins/builtin/sakura_screen_awareness/policy.py)目前同时调度采样与搭话。复用[截图宿主](../../../app/core_host/screen_host.py)和视觉摘要，避免新旧策略各唤醒一次。
+- 当时的屏幕感知策略同时调度采样与搭话，现已由[屏幕记忆](../../specs/screen-awareness.md)替代。复用[截图宿主](../../../app/core_host/screen_host.py)和视觉摘要，避免新旧策略各唤醒一次。
 - [Codex 插件](../../../plugins/builtin/sakura_model_codex/plugin.py)声明仅文本、无工具，[请求转换](../../../plugins/builtin/sakura_model_codex/transport.py)会拒绝图片与工具。[固定版本](../../../plugins/builtin/sakura_model_codex/requirements.txt)的 SDK 提供 ImageInput 和 LocalImageInput，尚未验证实际模型请求。
 
 - [统一会话边界](../../adr/single-chat-boundary.md)规定各入口共享当前角色历史和取消规则。核对 [Assistant 上下文与工具循环](../../../plugins/builtin/sakura_assistant/sakura_assistant/agent/runtime.py)及[回复播放](../../../desktop/frontend/pet/reply-playback.js)。

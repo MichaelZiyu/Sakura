@@ -57,7 +57,7 @@ Windows 安装版使用当前用户安装和 passive 更新；macOS 更新替换
 
 ## 可选插件
 
-[发行脚本](../../tools/release/stage_distribution.py)列出随主程序维护的内置插件，包括 Assistant、OpenAI 兼容模型服务、Codex SDK、主动屏幕感知、MCP、立绘、联网工具、语音输入、语音输出和 SakuraTTS。OpenAI Official 通过插件市场独立安装。
+[发行脚本](../../tools/release/stage_distribution.py)列出随主程序维护的内置插件，包括 Assistant、OpenAI 兼容模型服务、Codex SDK、屏幕感知、MCP、立绘、联网工具、语音输入、语音输出和 SakuraTTS。OpenAI Official 通过插件市场独立安装。
 
 安装包只携带内置插件和对应依赖。可选插件从插件市场或本地安装包安装，通过插件市场更新；主程序升级保留用户已安装的版本、启停选择、配置与私有数据。
 

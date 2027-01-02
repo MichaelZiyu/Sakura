@@ -10,7 +10,7 @@ import { Card, CardGrid, Icon } from '@astrojs/starlight/components';
 		<div class="sakura-hero__inner">
 			<p class="sakura-eyebrow">Desktop Companion Agent</p>
 			<h1>Sakura Desktop Pet</h1>
-			<p class="sakura-lead">把喜欢的角色做成 AI 桌宠，让她结合你正在看的内容主动搭话。</p>
+			<p class="sakura-lead">把喜欢的角色做成 AI 桌宠，让她结合你正在看的内容回答问题。</p>
 			<div class="sakura-actions">
 				<a class="sakura-button sakura-button--primary" href="/start/setup/">立即开始</a>
 				<a class="sakura-button sakura-button--ghost" href="https://github.com/Rvosy/sakura/releases">下载 Release</a>
@@ -37,9 +37,9 @@ import { Card, CardGrid, Icon } from '@astrojs/starlight/components';
 
 	## 为什么做 Sakura
 
-	Sakura 是一个 AI 桌宠框架。你可以制作喜欢的角色，设定人设、立绘、表情和声音，再导出角色包分享。角色会在空闲时结合最近的画面和对话主动搭话。
+	Sakura 是一个 AI 桌宠框架。你可以制作喜欢的角色，设定人设、立绘、表情和声音，再导出角色包分享。启用屏幕记忆后，角色能在你发消息时结合近期屏幕活动回答。
 
-	屏幕感知默认开启，可在“交互 → 主动屏幕感知”中关闭。它需要支持图片的模型和系统截图权限，截图会发送给你配置的模型服务。语音、记忆和浏览器操作等能力通过插件按需添加。
+	屏幕记忆默认关闭，可在“交互 → 屏幕感知”中开启。它需要支持图片的模型和系统截图权限，截图会发送给你配置的模型服务。语音、记忆和浏览器操作等能力通过插件按需添加。
 
 		</div>
 		<div class="sakura-feature-stage__visual">
@@ -63,7 +63,7 @@ import { Card, CardGrid, Icon } from '@astrojs/starlight/components';
 		<div>
 			<Icon name="magnifier" class="sakura-pillar__icon" size="1.7rem" />
 			<h3>主动感知</h3>
-			<p>角色能等待回应、主动思考或安静陪伴。定时截图和自主活动分别设置，按需截图、窗口和终端观察需单独授权。</p>
+			<p>屏幕记忆开启后每 3 秒截图，每 10 秒尝试生成记忆。按需截图、窗口和终端观察需单独授权。</p>
 			<p class="sakura-pillar__tag">不用你先开口，她自己凑过来。</p>
 		</div>
 		<div>

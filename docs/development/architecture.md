@@ -18,7 +18,9 @@ flowchart TB
     Runtime <--> Models[模型服务插件]
     Runtime <--> Media[表现、TTS / ASR 插件]
     Runtime <--> Features[记忆、上下文、工具插件]
-    Runtime <-->|对话提交| Inputs[屏幕感知、手机插件]
+    Runtime <-->|对话提交| Inputs[手机等输入插件]
+    Runtime <--> Screen[屏幕感知插件]
+    Screen --> Models
     Assistant --> Models
     Assistant --> Features
     UI --> Renderer[插件前端渲染与编辑模块]
@@ -45,13 +47,19 @@ flowchart TB
 | 窗口与表现 | 可见范围、命中、表现控制和段落呈现 | [桌宠装配](../../desktop/frontend/pet/bootstrap.js)、`app/core_host/visual_host.py`、`desktop/src-tauri/` | [窗口与表现](../specs/window-presentation.md) |
 | 语音 | 录音采集、识别、合成、播放和历史留存 | `app/core_host/asr_boundary.py`、`app/core_host/tts_boundary.py`、TTS / ASR Hub | [语音](../specs/voice.md) |
 | SakuraTTS | 整合包、推理进程、模型预加载与本地合成 | `plugins/builtin/sakura_sakuratts/` | [SakuraTTS](../specs/sakuratts.md) |
-| 屏幕感知 | 手动截图、环境观察、期待和空闲计时、截图消费 | `app/core_host/screen_host.py`、`plugins/builtin/sakura_screen_awareness/` | [屏幕感知](../specs/screen-awareness.md) |
+| 屏幕感知 | 手动截图、环境观察、屏幕记忆采集与反思 | `app/core_host/screen_host.py`、`plugins/builtin/sakura_screen_awareness/` | [屏幕感知](../specs/screen-awareness.md) |
 | 工具与 MCP | 工具登记执行、MCP 连接、联网和浏览器能力 | `app/core_host/tools.py`、`plugins/builtin/sakura_mcp/` | [工具与 MCP](../specs/tools-mcp.md) |
 | 诊断 | 操作日志、原始错误、Trace 与远程报告 | `desktop/src-tauri/src/runtime_log.rs`、`app/core_host/runtime_logging.py` | [诊断](../specs/diagnostics.md) |
 | 发行与存储 | 程序交付、用户数据保留与更新 | `tools/release/`、`app/plugins/update_transaction.py` | [发行与存储](../specs/release-storage.md) |
 | 在线服务 | 公开发布资料、私人控制台、诊断接收与官网 | `services/sakura/` | [在线服务](../specs/services.md) |
 
 主仓库的 [`plugins/builtin/`](../../plugins/builtin/) 只维护[随应用发行的插件](../specs/release-storage.md#可选插件)。可选插件在各自仓库维护和发布，主仓库记录它们接入宿主所需的公共约定。
+
+[Core 入口](../../app/core_host/server.py)装配各能力并分发请求。[初始化控制器](../../app/core_host/readiness.py)管理会话就绪和发布，[协议写入器](../../app/core_host/response_writer.py)负责响应与事件输出。[角色快照](../../app/core_host/character_snapshot.py)集中校验角色身份和构造公开数据。[回复投影](../../app/core_host/reply_projection.py)将 Assistant 的回复转换为桌面表现，包括延迟解析的控制指令。
+
+插件宿主在 [PluginHostServices](../../app/core_host/plugin_host_services.py) 装配服务。[设置服务](../../app/core_host/settings_host.py) 管理区块和页面贡献，[字段校验](../../app/core_host/settings_fields.py)与[集合校验](../../app/core_host/settings_collections.py)可独立测试。[模型选择服务](../../app/core_host/model_slots_host.py) 管理模型目录和选择槽。共用的登记标识、回调句柄和应用状态校验见[宿主契约](../../app/core_host/plugin_host_contract.py)。
+
+[设置页](../../desktop/frontend/settings/settings.js)维护窗口草稿，[主题编辑器](../../desktop/frontend/settings/theme-editor.js)管理单次选色与撤销，外观控件共用[滑块交互](../../desktop/frontend/settings/slider-control.js)。[语音设置](../../app/core_host/tts_settings.py)读写角色选择。[合成与录音边界](../../app/core_host/tts_boundary.py)管理段落和录音生命周期，通过 [TTS Hub 客户端](../../app/core_host/tts_hub.py)提交、等待或取消合成任务。
 
 ## 架构维护
 
@@ -202,7 +210,7 @@ sequenceDiagram
 
 Core 的正文提交与桌面播放是不同完成点。前者确认对话结果是否已保存，后者确认某段内容是否实际展示或播放。没有回复的主动观察可以正常结束；不能据此伪造一条助手回复。
 
-主动屏幕感知通过宿主截图取得本会话资源，再使用相同的对话受理入口。语音输入先把识别文字放回草稿，由用户发送。设置测试连接使用独立探测能力，不创建聊天记录。
+屏幕插件通过 [MemoryHost](../../app/core_host/memory_host.py) 交接会话截图、读取模型绑定、写入事实和反思。[MemorySystem](../../app/storage/memory.py) 从 Timeline 还原对话与原图。用户输入提交前固定快照，Assistant 使用同一视觉对话模型。语音输入先把识别文字放回草稿，由用户发送。设置测试连接使用独立探测能力，不创建聊天记录。
 
 ## 数据与资源由谁管理
 
