@@ -16,6 +16,9 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
+from datetime import datetime
+from app.core_host.memory_host import MemoryHost
+from app.storage.memory import Memory
 from app.core_host.history import HistoryBoundary
 from app.storage.history_images import HistoryImages
 from app.storage.paths import StoragePaths
@@ -72,22 +75,31 @@ def run():
                 store.append(NewTimelineEntry(id, id, "sakura", TimelineKind.OBSERVATION, origin, now,
                                                {"text": text, **payload}))
             current = ["sakura"]
-            boundary = HistoryBoundary("generation", root, character_provider=lambda: current[0])
+            memory = MemoryHost(store, None, None, None, None)
+            memory.session = ["fixture", 1, "sakura"]
+            boundary = HistoryBoundary("generation", root, character_provider=lambda: current[0],
+                                       application_provider=lambda: SimpleNamespace(memory=memory))
             reads = []
             def invoke(_source, command, args=None):
                 if command == "history_bootstrap":
                     return {"coreGenerationId": "generation", "characterId": current[0], "assistantName": "Sakura"}
-                if command not in {"history_page", "history_image"}:
+                if command not in {"history_page", "history_image", "history_memory"}:
                     return None
                 request = args["request"]
                 payload = {"expectedCharacterId": request["characterId"]}
-                if command == "history_image":
+                if command == "history_memory":
+                    if "clearTarget" in request:
+                        command = "history_memory_clear"
+                        payload.update(target=request["clearTarget"])
+                    else:
+                        payload.update(memoryAfter=request["memoryAfter"], conversationAfter=request["conversationAfter"])
+                elif command == "history_image":
                     payload.update(entryId=request["entryId"], imageId=request["imageId"], variant=request["variant"])
                     reads.append((request["entryId"], request["variant"], request["imageId"]))
                 else:
                     payload.update(limit=50)
                 result = boundary.handle({"generationId": "generation", "generationCredential": "credential",
-                    "id": "request", "name": "ui.history.image" if command == "history_image" else "ui.history.page",
+                    "id": "request", "name": "ui." + command.replace("_", "."),
                     "payload": payload})
                 if not result["ok"]:
                     raise RuntimeError(result["error"])
@@ -160,6 +172,45 @@ def run():
             expect(page.get_by_text("你分享了", exact=False)).to_have_count(0)
             page.wait_for_function("[...document.querySelectorAll('.history-image-thumbnail img')].every(img => img.naturalWidth > 0 && !img.hidden)")
             assert any(entry == "automatic" and variant == "thumbnail" for entry, variant, _ in reads)
+            page.locator("#memory-open").click()
+            expect(page.locator("#memory-lists summary")).to_have_count(4)
+            at = datetime.fromisoformat(now)
+            memory.memory.raw_working.append(Memory(at, "private pixels"))
+            store.append_memory("sakura", "working", at, "推测正在画图")
+            store.append_memory("sakura", "information", at, "显示画布")
+            store.append(NewTimelineEntry("user-memory", "manual", "sakura", TimelineKind.HUMAN,
+                                          "chat", now, {"text": "帮我看看"}))
+            panel = page.locator("#memory-lists")
+            for value in ("推测正在画图", "显示画布", "user  帮我看看", "[图片]"):
+                expect(panel).to_contain_text(value)
+            expect(panel).not_to_contain_text("private pixels")
+            seq = store.read_memory("sakura", include_information=False)[0][0]
+            store.apply_working("sakura", {"add": [], "delete": [], "update": [{"id": seq, "content": "修改画稿"}]}, at)
+            expect(panel).to_contain_text("修改画稿")
+            expect(panel).not_to_contain_text("推测正在画图")
+            def clear_list(key):
+                panel.locator(f'[data-list="{key}"] button').click()
+                page.get_by_role("button", name="确认清空").click()
+                expect(panel.locator(f'[data-list="{key}"] article')).to_have_count(0)
+            panel.get_by_role("button", name="清空工作记忆").click()
+            page.get_by_role("button", name="取消", exact=True).click()
+            expect(panel).to_contain_text("修改画稿")
+            clear_list("working")
+            expect(panel.locator('[data-list="working"] article')).to_have_count(0)
+            expect(panel.locator('[data-list="history.information"] article')).to_have_count(1)
+            clear_list("raw_working")
+            expect(panel.locator('[data-list="raw_working"] article')).to_have_count(0)
+            expect(panel.locator('[data-list="history.conversation"] article')).to_have_count(1)
+            clear_list("history.information")
+            expect(panel).to_contain_text("帮我看看")
+            clear_list("history.conversation")
+            store.append_memory("sakura", "information", at, "新的事实")
+            expect(panel).to_contain_text("新的事实")
+            page.locator("#clear-history").click()
+            page.get_by_role("button", name="确认清空").click()
+            expect(panel.locator("article")).to_have_count(0)
+            assert not store.read_conversation("sakura") and store.read_all("sakura")
+            page.locator("#memory-view header button").click()
             assert all(variant == "thumbnail" for _, variant, _ in reads)
             assert len(reads) == 78
             expect(automatic.locator("details")).not_to_have_attribute("open", "")

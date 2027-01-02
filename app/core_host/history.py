@@ -16,7 +16,7 @@ from app.plugin_sdk.sakura_data_transfer import read_archive, write_archive
 from app.core.runtime_log import log_event
 
 
-HISTORY_REQUEST_NAMES = frozenset({"ui.history.page", "ui.history.dates", "ui.history.open_record", "ui.history.transfer", "ui.history.image"})
+HISTORY_REQUEST_NAMES = frozenset({"ui.history.memory", "ui.history.memory.clear", "ui.history.page", "ui.history.dates", "ui.history.open_record", "ui.history.transfer", "ui.history.image"})
 HISTORY_PAGE_LIMIT = 50
 _HISTORY_RESPONSE_BYTES = 700 * 1024
 
@@ -57,6 +57,21 @@ class HistoryBoundary:
         if request.get("generationId") != self._generation_id:
             raise RuntimeError("GENERATION_IDENTITY_MISMATCH")
         try:
+            if request.get("name") in ("ui.history.memory", "ui.history.memory.clear"):
+                character = self._current_character_id()
+                if request["payload"].get("expectedCharacterId") != character:
+                    raise HistoryBoundaryError("HISTORY_CHARACTER_MISMATCH", "角色已变化，请刷新聊天记录。")
+                memory = self._application_provider().memory
+                if request["name"] == "ui.history.memory.clear":
+                    target = request["payload"].get("target")
+                    if target not in ("working", "raw_working", "history", "history.information", "history.conversation"):
+                        raise HistoryBoundaryError("INVALID_REQUEST", "请指定要清空的记忆列表。")
+                    memory.clear(character, target)
+                    return response(request, generation_id=self._generation_id, payload={"cleared": target})
+                offsets = [request["payload"].get(key, 0) for key in ("memoryAfter", "conversationAfter")]
+                if any(type(n) is not int or not 0 <= n < 2**63 for n in offsets):
+                    raise HistoryBoundaryError("INVALID_REQUEST", "记忆读取位置无效。")
+                return response(request, generation_id=self._generation_id, payload=memory.inspect(character, *offsets))
             if request.get("name") == "ui.history.image":
                 result = self._image(request.get("payload"))
                 return response(request, generation_id=self._generation_id,

@@ -7838,6 +7838,7 @@ fn main() {
             chat_settings::current_subtitle_language,
             history_window::history_bootstrap,
             history_window::history_page,
+            history_window::history_memory,
             history_window::history_image,
             history_window::history_dates,
             history_window::history_transfer,

@@ -15,6 +15,7 @@
           <p id="history-character" class="history-character"></p>
         </div>
         <div class="history-head-actions">
+          <button id="memory-open" class="load-more" type="button">记忆</button>
           <span class="data-transfer-menu"><button id="search-toggle" class="data-transfer-trigger" type="button"
             aria-label="搜索聊天记录" title="搜索聊天记录 (Ctrl+F)" aria-expanded="false" aria-controls="history-search" disabled></button></span>
         </div>
@@ -62,6 +63,23 @@
         <button id="history-latest" class="history-latest" type="button" hidden>回到最新</button>
       </div>
     </main>
+    <dialog id="memory-view" aria-labelledby="memory-title">
+      <header class="history-head">
+        <h1 id="memory-title">角色记忆</h1>
+        <form method="dialog"><button class="load-more">关闭</button></form>
+      </header>
+      <p id="memory-status" role="status"></p>
+      <button id="clear-history" class="load-more memory-clear" type="button">清空历史记忆</button>
+      <div id="memory-lists"></div>
+    </dialog>
+    <dialog id="memory-confirm" aria-labelledby="memory-question" aria-describedby="memory-impact">
+      <h2 id="memory-question"></h2>
+      <p id="memory-impact"></p>
+      <form method="dialog">
+        <button class="load-more" value="cancel" autofocus>取消</button>
+        <button class="load-more memory-clear" value="clear">确认清空</button>
+      </form>
+    </dialog>
     <script type="module" src="./history.js"></script>
   </body>
 </html>

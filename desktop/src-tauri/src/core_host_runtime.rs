@@ -1293,7 +1293,7 @@ impl ConcurrentRequestHandle {
                     | "asr.input.capture_status"
                     | "studio.visual.catalog"
                     | "screen.session"
-                    | "screen_awareness.step"
+                    | "ui.history.memory"
                     | "host.interaction.current"
                     | "host.interaction.state"
                     | "host.interaction.detach"
@@ -4170,7 +4170,7 @@ mod tests {
                 "asr.input.capture_status",
                 "studio.visual.catalog",
                 "screen.session",
-                "screen_awareness.step",
+                "ui.history.memory",
                 "host.interaction.current",
                 "host.interaction.state",
                 "host.interaction.detach",
@@ -4209,7 +4209,7 @@ mod tests {
             );
             for command in [
                 "screen.session",
-                "screen_awareness.step",
+                "ui.history.memory",
                 "plugins.settings.get",
                 "host.interaction.state",
                 "visual.control.parse",
@@ -4343,7 +4343,7 @@ mod tests {
             assert!(text.contains("ASR_RECORDING_NOT_FOUND"));
             for command in [
                 "screen.session",
-                "screen_awareness.step",
+                "ui.history.memory",
                 "ui.history.image",
                 "plugins.frontend.get",
                 "host.interaction.presented",

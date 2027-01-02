@@ -161,6 +161,45 @@ pub(crate) fn history_bootstrap(
     })
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MemoryRequest {
+    core_generation_id: String,
+    character_id: String,
+    memory_after: u64,
+    conversation_after: u64,
+    clear_target: Option<String>,
+}
+
+#[tauri::command]
+pub(crate) async fn history_memory(
+    window: WebviewWindow,
+    request: MemoryRequest,
+    lifecycle: State<'_, ShellLifecycleState>,
+    resources: State<'_, character_presentation::CharacterPresentationState>,
+) -> Result<Value, CoreCommandError> {
+    validate_history_window(&window)?;
+    let presentation = load_current_character_presentation(&lifecycle, &resources)?;
+    if presentation.presentation.generation_id != request.core_generation_id
+        || presentation.presentation.character_id != request.character_id
+    {
+        return Err("HISTORY_IDENTITY_MISMATCH".into());
+    }
+    let (command, payload) = match request.clear_target {
+        Some(target) => (
+            "ui.history.memory.clear",
+            json!({"expectedCharacterId": request.character_id, "target": target}),
+        ),
+        None => (
+            "ui.history.memory",
+            json!({"expectedCharacterId": request.character_id, "memoryAfter": request.memory_after,
+                   "conversationAfter": request.conversation_after}),
+        ),
+    };
+    let response = dispatch_settings_request(settings_core_handle(&lifecycle)?, None, command, payload).await?;
+    settings_response_payload(response)
+}
+
 #[tauri::command]
 pub(crate) async fn history_page(
     window: WebviewWindow,

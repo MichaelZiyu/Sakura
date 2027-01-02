@@ -429,6 +429,8 @@ function finishLoading() {
 }
 
 function resetForCharacterSwitch() {
+  document.querySelector("#memory-confirm").close("cancel");
+  document.querySelector("#memory-view").close();
   images.reset();
   ttsController?.cancel();
   loadGuard.invalidate();
@@ -574,3 +576,135 @@ await listen?.("sakura://subtitle-language-changed", (event) => {
   render();
 });
 await loadInitial();
+
+const memoryView = document.querySelector("#memory-view");
+const memoryLists = document.querySelector("#memory-lists");
+const memoryStatus = document.querySelector("#memory-status");
+let memoryTimer;
+let memoryRevision = 0;
+let memoryAfter = 0;
+let conversationAfter = 0;
+const confirmation = document.querySelector("#memory-confirm");
+const impacts = {
+  working: "删除当前全部工作记忆。保留屏幕事实和对话，后续采集仍会生成新记忆。",
+  raw_working: "丢弃尚未提交处理的截图。已经开始处理的截图不受影响。",
+  history: "删除所有屏幕事实，并从下一条消息重新积累对话记忆。保留聊天记录、图片和工作记忆。",
+  "history.information": "删除所有屏幕事实。保留工作记忆、待处理截图和对话。",
+  "history.conversation": "后续手动聊天从下一条消息重新积累对话记忆。聊天记录和图片仍可查看，工作记忆不变。",
+};
+
+function confirmClear(key, label) {
+  const request = identity;
+  if (!request) return;
+  confirmation.querySelector("h2").textContent = `清空「${assistantName}」的${label}？`;
+  confirmation.querySelector("p").textContent = impacts[key];
+  confirmation.returnValue = "cancel";
+  confirmation.showModal();
+  confirmation.onclose = async () => {
+    if (confirmation.returnValue !== "clear" || request !== identity || !memoryView.open) return;
+    const revision = ++memoryRevision;
+    clearTimeout(memoryTimer);
+    memoryLists.inert = true;
+    clearHistory.disabled = true;
+    memoryStatus.textContent = "正在清空…";
+    try {
+      const result = await invoke("history_memory", {
+        request: { ...request, memoryAfter: 0, conversationAfter: 0, clearTarget: key },
+      });
+      if (result.cleared !== key) throw new Error("MEMORY_CLEAR_FAILED");
+      if (revision !== memoryRevision) return;
+      if (key === "history" || key === "history.information") memoryAfter = 0;
+      if (key === "history" || key === "history.conversation") conversationAfter = 0;
+      for (const group of memoryLists.children) {
+        if (group.dataset.list === key || (key === "history" && group.dataset.list.startsWith("history.")))
+          group.querySelectorAll("article").forEach(row => row.remove());
+      }
+    } catch (error) {
+      if (revision === memoryRevision)
+        errors.show({ title: "清空失败", message: "无法清空" + label, error });
+    } finally {
+      if (revision === memoryRevision) {
+        memoryLists.inert = false;
+        clearHistory.disabled = false;
+        void refreshMemory(revision);
+      }
+    }
+  };
+}
+
+const clearHistory = document.querySelector("#clear-history");
+clearHistory.addEventListener("click", () => confirmClear("history", "历史记忆"));
+
+async function refreshMemory(revision) {
+  if (!memoryView.open || revision !== memoryRevision) return;
+  const request = identity;
+  let delay = 1000;
+  try {
+    if (!request) return;
+    const snapshot = await invoke("history_memory", {
+      request: { ...request, memoryAfter, conversationAfter },
+    });
+    if (request !== identity || revision !== memoryRevision) return;
+    memoryStatus.textContent = assistantName + " · 每秒自动更新";
+    for (const [key, label] of [["working", "工作记忆"], ["raw_working", "待处理截图"],
+      ["history.information", "屏幕事实"], ["history.conversation", "对话"]]) {
+      let group = memoryLists.querySelector('[data-list="' + key + '"]');
+      if (!group) {
+        group = document.createElement("details");
+        group.dataset.list = key;
+        group.open = true;
+        const summary = document.createElement("summary");
+        const clear = document.createElement("button");
+        clear.className = "load-more memory-clear";
+        clear.textContent = "清空";
+        clear.setAttribute("aria-label", "清空" + label);
+        clear.addEventListener("click", event => {
+          event.preventDefault();
+          confirmClear(key, label);
+        });
+        summary.append(clear, document.createElement("span"));
+        group.append(summary);
+        memoryLists.append(group);
+      }
+      const rows = snapshot[key];
+      const start = key === "raw_working" || key === "working" ? 0 : group.children.length - 1;
+      const title = label + " · " + key + " (" + (start + rows.length) + ")";
+      const heading = group.firstChild.lastChild;
+      if (heading.textContent !== title) heading.textContent = title;
+      rows.forEach(({ time, text }, index) => {
+        const existing = group.children[start + index + 1];
+        if (existing?.firstChild.dateTime === time && existing.lastChild.data === text) return;
+        const item = document.createElement("article");
+        const stamp = document.createElement("time");
+        stamp.dateTime = time;
+        stamp.textContent = time ? new Date(time).toLocaleString() : "时间未知";
+        item.append(stamp, document.createElement("br"), document.createTextNode(text));
+        if (existing) existing.replaceWith(item);
+        else group.append(item);
+      });
+      while (group.children.length > start + rows.length + 1) group.lastChild.remove();
+    }
+    memoryAfter = snapshot.memoryAfter;
+    conversationAfter = snapshot.conversationAfter;
+    if (snapshot.more) delay = 0;
+  } catch (error) {
+    if (revision === memoryRevision) memoryStatus.textContent = "读取记忆失败，正在重试。" + String(error);
+  } finally {
+    if (memoryView.open && revision === memoryRevision)
+      memoryTimer = setTimeout(() => refreshMemory(revision), delay);
+  }
+}
+
+document.querySelector("#memory-open").addEventListener("click", () => {
+  memoryAfter = conversationAfter = 0;
+  memoryStatus.textContent = "正在读取…";
+  memoryView.showModal();
+  void refreshMemory(++memoryRevision);
+});
+memoryView.addEventListener("close", () => {
+  memoryLists.inert = false;
+  clearHistory.disabled = false;
+  memoryRevision++;
+  clearTimeout(memoryTimer);
+  memoryLists.replaceChildren();
+});
