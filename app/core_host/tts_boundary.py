@@ -9,10 +9,11 @@ from pathlib import Path
 from time import monotonic
 from typing import Any, Callable, Mapping
 
-from app.core_host.protocol import error_payload, event, response
+from app.core_host.protocol import event, response
+from .tts_hub import SynthesisJob, TTSBoundaryError, cancel_synthesis
+from .tts_settings import handle_voice_settings
 from app.core.runtime_log import log_event
 from app.core.diagnostics import exception_diagnostics
-from app.plugins.runtime_v4 import CLOSE_TIMEOUT_SECONDS
 from app.storage.tts_storage import TtsStorage, TtsStorageUnavailable
 from app.storage.paths import StoragePaths
 from app.storage.timeline import TimelineDataError, TimelineKind, TimelineStore
@@ -21,7 +22,6 @@ from app.voice.cache_settings import VoiceCacheSettings, load_voice_cache_settin
 from app.voice.recording_store import VoiceRecording, VoiceRecordingError, VoiceRecordingStore
 
 
-TTS_CAPABILITY = "assistant.tts-v1"
 TTS_REQUEST_NAMES = frozenset(
     {
         "tts.synthesis.start",
@@ -34,29 +34,6 @@ TTS_REQUEST_NAMES = frozenset(
     }
 )
 MAX_ACTIVE_SYNTHESIS = 2
-
-
-class TTSBoundaryError(RuntimeError):
-    def __init__(
-        self,
-        code: str,
-        message: str,
-        *,
-        retryable: bool = False,
-        provider_error_code: str | None = None,
-        diagnostics: Mapping[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.retryable = retryable
-        self.provider_error_code = provider_error_code
-        self.diagnostics = dict(diagnostics or {})
-
-    def public_error(self) -> dict[str, Any]:
-        payload = error_payload(self.code, self.message)
-        payload["retryable"] = self.retryable
-        return payload
 
 
 @dataclass
@@ -73,93 +50,6 @@ class _Segment:
     state: str = "pending"
     request_id: str = ""
     recording: VoiceRecording | None = None
-
-
-class _PluginSynthesisHandle:
-    """Wait for a Hub synthesis job."""
-
-    def __init__(self, application: object, request_id: str, provider_id: str) -> None:
-        self._application = application
-        self.request_id = request_id
-        self.provider_id = provider_id
-
-    def result(self) -> Mapping[str, Any]:
-        try:
-            result = getattr(self._application, "call_service")(
-                "sakura.tts",
-                "wait",
-                self.request_id,
-            )
-        except Exception as error:
-            raise TTSBoundaryError(
-                "TTS_SERVICE_UNAVAILABLE",
-                "TTS Hub job is unavailable",
-                retryable=True,
-            ) from error
-        if not isinstance(result, Mapping):
-            raise TTSBoundaryError("TTS_SYNTHESIS_FAILED", "TTS Hub job result is invalid")
-        state = result.get("state")
-        if result.get("requestId") != self.request_id:
-            raise TTSBoundaryError("TTS_SYNTHESIS_FAILED", "TTS Hub job identity changed")
-        if state == "failed":
-            self._raise_failed(result.get("errorCode"), result.get("diagnostics"))
-        if result.get("providerId") != self.provider_id:
-            raise TTSBoundaryError("TTS_SYNTHESIS_FAILED", "TTS Provider identity changed")
-        if state == "cancelled":
-            raise TTSBoundaryError(
-                "TTS_SYNTHESIS_CANCELLED",
-                "TTS synthesis was cancelled",
-            )
-        if state == "succeeded" and isinstance(result.get("artifact"), Mapping):
-            return result
-        raise TTSBoundaryError("TTS_SYNTHESIS_FAILED", "TTS Hub job result is invalid")
-
-
-    def cancel(self) -> bool:
-        try:
-            result = getattr(self._application, "call_service")(
-                "sakura.tts",
-                "cancel",
-                self.request_id,
-                timeout=CLOSE_TIMEOUT_SECONDS,
-            )
-        except Exception:
-            return False
-        return bool(isinstance(result, Mapping) and result.get("accepted"))
-
-    @staticmethod
-    def _raise_failed(error_code: object, diagnostics: object = None) -> None:
-        code = error_code if isinstance(error_code, str) else "TTS_SYNTHESIS_FAILED"
-        diagnostics = {"cause_code": code, **(diagnostics if isinstance(diagnostics, Mapping) else {})}
-        if code == "TTS_DISABLED":
-            raise TTSBoundaryError("TTS_DISABLED", "角色语音已关闭")
-        if code == "TTS_BACKGROUND_DEFERRED":
-            raise TTSBoundaryError(code, "当前引擎暂不执行后台语音补齐。", retryable=True)
-        if code in {
-            "TTS_PROVIDER_NOT_SELECTED",
-            "TTS_PROVIDER_UNAVAILABLE",
-            "TTS_JOB_NOT_FOUND",
-        }:
-            raise TTSBoundaryError(
-                "TTS_SERVICE_UNAVAILABLE",
-                "configured TTS Provider is unavailable",
-                retryable=True,
-                provider_error_code=code,
-                diagnostics=diagnostics,
-            )
-        if code in {"TTS_ARTIFACT_INVALID", "TTS_JOB_RESULT_INVALID"}:
-            raise TTSBoundaryError(
-                "AUDIO_RECORDING_INVALID",
-                "TTS audio artifact is invalid",
-                provider_error_code=code,
-                diagnostics=diagnostics,
-            )
-        raise TTSBoundaryError(
-            "TTS_SYNTHESIS_FAILED",
-            str(diagnostics.get("diagnostic") or "语音合成失败。"),
-            provider_error_code=code,
-            diagnostics=diagnostics,
-        )
 
 
 class TTSBoundary:
@@ -186,7 +76,7 @@ class TTSBoundary:
         self._lock = threading.RLock()
         self._segments: dict[tuple[str, int], _Segment] = {}
         self._cancelled_history: set[str] = set()
-        self._handles: dict[str, object] = {}
+        self._handles: dict[str, SynthesisJob] = {}
         self._closed = False
 
     def set_event_publisher(self, publisher: Callable[[dict[str, Any]], None]) -> None:
@@ -322,20 +212,19 @@ class TTSBoundary:
     def handle(self, request: dict[str, Any]) -> dict[str, Any]:
         try:
             self._validate_generation(request)
-            self._refresh_cache_settings()
             name = str(request.get("name", ""))
+            if name in {"tts.synthesis.start", "tts.history.prepare", "tts.playback.observe"}:
+                self._refresh_cache_settings()
             if name == "tts.synthesis.start":
                 payload = self._handle_start(request)
             elif name == "tts.history.prepare":
                 payload = self._handle_history_prepare(request)
             elif name == "tts.synthesis.cancel":
                 payload = self._handle_cancel(request)
-            elif name == "tts.settings.get":
-                payload = self._handle_settings_get(request)
-            elif name == "tts.settings.save":
-                payload = self._handle_settings_save(request)
-            elif name == "tts.status.get":
-                payload = self._handle_status_get(request)
+            elif name in {"tts.settings.get", "tts.settings.save", "tts.status.get"}:
+                payload = handle_voice_settings(
+                    name, request.get("payload"), self._plugin_application(), self._voice_character_identity()
+                )
             elif name == "tts.playback.observe":
                 payload = self._handle_playback_observe(request)
             else:
@@ -530,7 +419,34 @@ class TTSBoundary:
         }}, prepared=segment, recording_only=True)
 
     def cancel_speech(self, operation_id: str) -> bool:
-        return self._handle_cancel({"payload": {"operationId": operation_id}})["accepted"]
+        if not isinstance(operation_id, str) or not operation_id.strip():
+            raise TTSBoundaryError(
+                "TTS_SYNTHESIS_CANCELLED",
+                "invalid cancellation identity",
+            )
+        with self._lock:
+            # Cancellation can arrive before preparation on the concurrent router.
+            self._cancelled_history.add(operation_id)
+            segments = [
+                item
+                for item in self._segments.values()
+                if item.operation_id == operation_id
+                and item.state in {"pending", "synthesizing", "cancelling"}
+            ]
+            request_ids = [
+                item.request_id
+                for item in segments
+                if item.request_id
+            ]
+            for segment in segments:
+                if segment.request_id:
+                    segment.state = "cancelling"
+                else:
+                    self._segments.pop((operation_id, segment.segment_index), None)
+            accepted = bool(segments) or not any(item.operation_id == operation_id for item in self._segments.values())
+        for request_id in request_ids:
+            accepted = self._cancel_request_id(request_id) or accepted
+        return accepted
 
     def _handle_start(self, request: Mapping[str, Any], *, reuse_recording: bool = False,
                       recording_only: bool = False, prepared: _Segment | None = None):
@@ -684,33 +600,7 @@ class TTSBoundary:
             raise TTSBoundaryError("TTS_SYNTHESIS_CANCELLED", "invalid cancellation identity")
         if "operationId" in payload:
             operation_id = payload.get("operationId")
-            if not isinstance(operation_id, str) or not operation_id.strip():
-                raise TTSBoundaryError(
-                    "TTS_SYNTHESIS_CANCELLED",
-                    "invalid cancellation identity",
-                )
-            with self._lock:
-                # Cancellation can arrive before preparation on the concurrent router.
-                self._cancelled_history.add(operation_id)
-                segments = [
-                    item
-                    for item in self._segments.values()
-                    if item.operation_id == operation_id
-                    and item.state in {"pending", "synthesizing", "cancelling"}
-                ]
-                request_ids = [
-                    item.request_id
-                    for item in segments
-                    if item.request_id
-                ]
-                for segment in segments:
-                    if segment.request_id:
-                        segment.state = "cancelling"
-                    else:
-                        self._segments.pop((operation_id, segment.segment_index), None)
-                accepted = bool(segments) or not any(item.operation_id == operation_id for item in self._segments.values())
-            for request_id in request_ids:
-                accepted = self._cancel_request_id(request_id) or accepted
+            accepted = self.cancel_speech(operation_id)
             return {"accepted": accepted, "operationId": operation_id}
         request_id = payload.get("requestId")
         if not isinstance(request_id, str) or not request_id.strip():
@@ -736,15 +626,7 @@ class TTSBoundary:
         else:
             application = self._plugin_application()
             if application is not None:
-                try:
-                    getattr(application, "call_service")(
-                        "sakura.tts",
-                        "cancel",
-                        request_id,
-                        timeout=CLOSE_TIMEOUT_SECONDS,
-                    )
-                except Exception:
-                    pass
+                cancel_synthesis(application, request_id)
         return True
 
     def _synthesize_with_plugin(
@@ -767,52 +649,15 @@ class TTSBoundary:
                     "TTS_SYNTHESIS_CANCELLED",
                     "TTS synthesis was cancelled",
                 )
-        try:
-            result = getattr(application, "call_service")(
-                "sakura.tts",
-                "begin",
-                {
-                    "requestId": request_id,
-                    "characterId": segment.character_id,
-                    "text": segment.text,
-                    "options": {
-                        "tone": segment.tone,
-                        "portrait": segment.portrait,
-                        **({"background": True} if segment.background else {}),
-                    },
-                },
-            )
-        except Exception as error:
-            if getattr(error, "code", "") in {
-                "SERVICE_MISSING",
-                "GENERATION_INVALIDATED",
-            }:
-                raise TTSBoundaryError(
-                    "TTS_SERVICE_UNAVAILABLE",
-                    "TTS Hub is unavailable",
-                    retryable=True,
-                ) from error
-            raise TTSBoundaryError(
-                "TTS_SYNTHESIS_FAILED",
-                "TTS Hub job could not start",
-                retryable=True,
-            ) from error
-        if not isinstance(result, Mapping) or result.get("requestId") != request_id:
-            raise TTSBoundaryError("TTS_SYNTHESIS_FAILED", "TTS Hub job result is invalid")
-        if result.get("state") == "failed":
-            _PluginSynthesisHandle._raise_failed(result.get("errorCode"), result.get("diagnostics"))
-        provider_id = result.get("providerId")
-        if (
-            result.get("state") != "running"
-            or not isinstance(provider_id, str)
-            or not provider_id
-        ):
-            raise TTSBoundaryError("TTS_SYNTHESIS_FAILED", "TTS Provider identity is invalid")
+        handle = SynthesisJob.begin(
+            application, request_id, segment.character_id, segment.text,
+            tone=segment.tone, portrait=segment.portrait, background=segment.background,
+        )
+        provider_id = handle.provider_id
         log_event("TTS", "TTS synthesis started", {
             "operation_id": segment.operation_id, "segment_index": segment.segment_index,
             "request_id": request_id, "segment_count": segment.segment_count,
         }, event="tts.synthesis.started")
-        handle = _PluginSynthesisHandle(application, request_id, provider_id)
         with self._lock:
             closed = self._closed
             cancelled = segment.state == "cancelling"
@@ -919,180 +764,6 @@ class TTSBoundary:
             log_event("TTS", "临时语音释放失败", exception_diagnostics(
                 error, reason_code="TTS_ARTIFACT_RELEASE_FAILED", stage="release_audio",
             ), event="tts.artifact.release.failed", severity="warning")
-
-    def _handle_settings_get(self, request: Mapping[str, Any]) -> dict[str, Any]:
-        if request.get("payload") not in ({}, None):
-            raise TTSBoundaryError("INVALID_TTS_SETTINGS", "settings get payload must be empty")
-        return self._voice_settings_snapshot()
-
-    def _handle_settings_save(self, request: Mapping[str, Any]) -> dict[str, Any]:
-        payload = request.get("payload")
-        if not isinstance(payload, Mapping):
-            raise TTSBoundaryError("INVALID_TTS_SETTINGS", "settings save payload is invalid")
-        draft = payload.get("settings")
-        if not isinstance(draft, Mapping) or not {"characterId", "enabled", "providerId"}.issubset(draft):
-            raise TTSBoundaryError("INVALID_TTS_SETTINGS", "settings draft is invalid")
-        character_id = draft.get("characterId")
-        enabled = draft.get("enabled")
-        provider_id = draft.get("providerId")
-        if (
-            (character_id is not None and (not isinstance(character_id, str) or not character_id))
-            or not isinstance(enabled, bool)
-            or (provider_id is not None and (not isinstance(provider_id, str) or not provider_id))
-            or (character_id is None and (enabled or provider_id is not None))
-        ):
-            raise TTSBoundaryError("INVALID_TTS_SETTINGS", "settings draft is invalid")
-        application = self._voice_application()
-        if character_id is not None:
-            application, current_character_id = self._voice_application_and_character()
-            if character_id != current_character_id:
-                raise TTSBoundaryError("INVALID_TTS_SETTINGS", "character identity changed")
-        selection_saved = False
-        reason_code = "CHARACTER_REQUIRED"
-        if character_id is not None:
-            try:
-                getattr(application, "call_service")(
-                    "sakura.tts",
-                    "configure",
-                    character_id,
-                    {"enabled": enabled, "provider": provider_id},
-                )
-            except (OSError, RuntimeError, TypeError, ValueError) as exc:
-                raise TTSBoundaryError("INVALID_TTS_SETTINGS", "TTS settings could not be saved") from exc
-            selection_saved = True
-            reason_code = "READY"
-        log_event(
-            "TTS", "TTS settings saved",
-            {
-                "provider": provider_id or "",
-                "status": "enabled" if enabled else "disabled",
-                "selection_saved": selection_saved,
-            },
-            event="tts.settings.saved",
-        )
-        return {
-            "snapshot": self._voice_settings_snapshot(),
-            "applicationState": "applied",
-            "saveState": "complete",
-            "selectionSaved": selection_saved,
-            "reasonCode": reason_code,
-        }
-
-    def _handle_status_get(self, request: Mapping[str, Any]) -> dict[str, Any]:
-        if request.get("payload") not in ({}, None):
-            raise TTSBoundaryError("INVALID_TTS_SETTINGS", "status payload must be empty")
-        return self._voice_settings_snapshot()
-
-    def _voice_application_and_character(self) -> tuple[object, str]:
-        application = self._voice_application()
-        identity = self._voice_character_identity()
-        if identity is None:
-            raise TTSBoundaryError(
-                "TTS_SERVICE_UNAVAILABLE",
-                "TTS capability settings are unavailable",
-                retryable=True,
-            )
-        return application, identity[0]
-
-    def _voice_application(self) -> object:
-        application = self._plugin_application()
-        if application is None:
-            raise TTSBoundaryError(
-                "TTS_SERVICE_UNAVAILABLE",
-                "TTS capability settings are unavailable",
-                retryable=True,
-            )
-        return application
-
-    def _voice_settings_snapshot(self) -> dict[str, Any]:
-        application = self._voice_application()
-        character = self._voice_character_identity()
-        character_id = character[0] if character is not None else ""
-        try:
-            status = (
-                getattr(application, "call_service")("sakura.tts", "status", character_id)
-                if character is not None
-                else None
-            )
-            providers = (
-                status.get("providers")
-                if isinstance(status, Mapping)
-                else getattr(application, "call_service")("sakura.tts", "listProviders")
-            )
-        except Exception as exc:
-            if getattr(exc, "code", "") == "SERVICE_MISSING":
-                # Plugin state can change after the settings window inspected it.
-                # Only a confirmed expected absence is an empty settings state;
-                # an active/failed Hub with a missing service remains a failure.
-                unavailable = self._unavailable_voice_settings(application, character)
-                if unavailable is not None:
-                    return unavailable
-            raise TTSBoundaryError(
-                "TTS_SERVICE_UNAVAILABLE",
-                "TTS capability settings are unavailable",
-                retryable=True,
-            ) from exc
-        if character is not None and not isinstance(status, Mapping):
-            raise TTSBoundaryError("INVALID_TTS_SETTINGS", "TTS capability response is invalid")
-        if not isinstance(providers, list):
-            raise TTSBoundaryError("INVALID_TTS_SETTINGS", "TTS Provider list is invalid")
-        return {
-            "schemaVersion": 1,
-            "availability": {"state": "active", "reasonCode": "READY"},
-            "character": (
-                {
-                    "characterId": character_id,
-                    "displayName": character[1][:120],
-                }
-                if character is not None
-                else None
-            ),
-            "selection": (
-                {
-                    "configured": bool(status.get("configured")),
-                    "enabled": bool(status.get("enabled")),
-                    "providerId": (
-                        status.get("providerId")
-                        if isinstance(status.get("providerId"), str)
-                        else None
-                    ),
-                    "available": bool(status.get("available")),
-                    **{key: status[key] for key in ("reasonCode", "stage", "diagnostics") if key in status},
-                }
-                if isinstance(status, Mapping)
-                else None
-            ),
-            "providers": [dict(item) for item in providers if isinstance(item, Mapping)][:64],
-
-        }
-
-    @staticmethod
-    def _unavailable_voice_settings(
-        application: object,
-        character: tuple[str, str] | None,
-    ) -> dict[str, Any] | None:
-        runtime = getattr(application, "public_snapshot")()
-        if runtime["state"] == "stopped":
-            return None
-        hubs = [item for item in runtime["plugins"] if "sakura.tts" in item["provides"]]
-        enabled_hubs = [item for item in hubs if item["enabled"]]
-        if not hubs:
-            availability = {"state": "missing", "reasonCode": "TTS_HUB_NOT_INSTALLED"}
-        elif not enabled_hubs:
-            availability = {"state": "disabled", "reasonCode": "TTS_HUB_DISABLED"}
-        elif all(item["state"] == "starting" for item in enabled_hubs):
-            availability = {"state": "starting", "reasonCode": "PLUGIN_STARTING"}
-        else:
-            return None
-        return {
-            "schemaVersion": 1,
-            "availability": availability,
-            "character": {"characterId": character[0], "displayName": character[1][:120]}
-            if character is not None else None,
-            # An unavailable Hub cannot report the persisted character selection.
-            "selection": None,
-            "providers": [],
-        }
 
     def _voice_character_identity(self) -> tuple[str, str] | None:
         session = self._session_provider()
@@ -1258,4 +929,4 @@ class TTSBoundary:
         }
 
 
-__all__ = ["TTSBoundary", "TTSBoundaryError", "TTS_CAPABILITY", "TTS_REQUEST_NAMES"]
+__all__ = ["TTSBoundary", "TTSBoundaryError", "TTS_REQUEST_NAMES"]

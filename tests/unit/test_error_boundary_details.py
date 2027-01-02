@@ -33,7 +33,7 @@ def test_provider_diagnostics_remove_quoted_credentials(text):
 def test_tts_worker_error_reaches_core_response_with_original_diagnostics(stage):
     from types import SimpleNamespace
     from plugins.builtin.sakura_tts_hub.plugin import SakuraTTSHub
-    from app.core_host.tts_boundary import _PluginSynthesisHandle, TTSBoundaryError
+    from app.core_host.tts_hub import TTSBoundaryError, raise_synthesis_error
     from sakura_provider_errors import provider_failure
     from app.plugins.sakura_plugin_sdk import PluginApiError
 
@@ -56,7 +56,7 @@ def test_tts_worker_error_reaches_core_response_with_original_diagnostics(stage)
         hub.registerProvider({'providerId': 'provider', 'serviceKey': 'provider.service', 'label': 'Provider'})
         result = hub.begin({'requestId': 'request', 'characterId': 'character', 'text': 'test', 'options': {}})
     try:
-        _PluginSynthesisHandle._raise_failed(result['errorCode'], result.get('diagnostics'))
+        raise_synthesis_error(result['errorCode'], result.get('diagnostics'))
     except TTSBoundaryError as error:
         details = exception_diagnostics(error, reason_code=error.code, stage='tts.history.prepare')
     assert '角色尚未配置GPT 模型' in details['diagnostic']

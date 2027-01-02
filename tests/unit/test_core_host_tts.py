@@ -491,6 +491,29 @@ def test_voice_settings_ignores_provider_fields_on_the_selection_channel(
     assert worker.configure_calls == 1
 
 
+def test_voice_save_uses_one_application_without_touching_recording_cache(tmp_path):
+    calls = []
+
+    class Worker:
+        def call_service(self, service_key, method, character_id, *args):
+            calls.append((service_key, method, character_id))
+            if method == "status":
+                return {"providers": [], "enabled": False}
+
+    applications = iter([Worker()])
+    boundary = TTSBoundary(
+        GENERATION, tmp_path,
+        session_provider=lambda: SimpleNamespace(character=SimpleNamespace(id="alpha")),
+        plugin_application_provider=lambda: next(applications),
+        recording_store=SimpleNamespace(),
+    )
+    result = boundary.handle(_request("tts.settings.save", {
+        "settings": {"characterId": "alpha", "enabled": False, "providerId": None},
+    }))
+    assert result["ok"]
+    assert calls == [("sakura.tts", "configure", "alpha"), ("sakura.tts", "status", "alpha")]
+
+
 def test_voice_settings_reads_only_selection_and_provider_catalog(tmp_path: Path) -> None:
     class Worker:
         def call_service(self, service_key: str, method: str, *args):
@@ -1124,7 +1147,7 @@ def test_tts_hub_selects_character_provider_and_core_owns_final_audio(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.plugin_sdk.sakura_tools import ToolRegistry
-    from app.core_host import tts_boundary as tts_boundary_module
+    from app.core_host.tts_hub import SynthesisJob
 
     root = tmp_path / "assistant"
     plugins_root = root / "plugins" / "builtin"
@@ -1546,7 +1569,7 @@ class InstantTTSPlugin:
         disabled_result: dict[str, object] = {}
         disable_handle_ready = threading.Event()
         release_disable_handle = threading.Event()
-        original_handle_result = tts_boundary_module._PluginSynthesisHandle.result
+        original_handle_result = SynthesisJob.result
 
         def wait_before_disable(handle):
             disable_handle_ready.set()
@@ -1554,7 +1577,7 @@ class InstantTTSPlugin:
             return original_handle_result(handle)
 
         monkeypatch.setattr(
-            tts_boundary_module._PluginSynthesisHandle,
+            SynthesisJob,
             "result",
             wait_before_disable,
         )

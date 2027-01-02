@@ -89,6 +89,8 @@ nodes:
       - app/core_host/screen_host.py
       - app/core_host/speech_host.py
       - app/core_host/tts_boundary.py
+      - app/core_host/tts_hub.py
+      - app/core_host/tts_settings.py
       - app/core_host/visual_control_host.py
       - app/core_host/visual_host.py
   host-settings:
