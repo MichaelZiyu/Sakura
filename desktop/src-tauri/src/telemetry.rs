@@ -3408,7 +3408,7 @@ mod tests {
         let logs = crate::runtime_log::RuntimeLogService::start(root.join("runtime.log"));
         logs.attach_telemetry(service.clone());
         let payloads=std::env::var("SAKURA_ACCEPTANCE_CORE_WIRE").ok().map(|p|fs::read_to_string(p).unwrap())
-            .unwrap_or_else(|| r#"{"kind":"error","error":{"schema":2,"component":"core","event":"core.error.unhandled","code":"CORE_HOST_TRANSPORT_ERROR","operationId":"op-acceptance","exceptionType":"WriterError","stack":[{"file":"app/core_host/server.py","function":"send","line":737}],"details":{"severity":"error","impact":"unavailable","stage":"process_boundary","reasonCode":"TRANSPORT_WRITE_FAILED"}}}"#.into());
+            .unwrap_or_else(|| r#"{"kind":"error","error":{"schema":2,"component":"core","event":"core.error.unhandled","code":"CORE_HOST_TRANSPORT_ERROR","operationId":"op-acceptance","exceptionType":"WriterError","stack":[{"file":"app/core_host/response_writer.py","function":"send","line":71}],"details":{"severity":"error","impact":"unavailable","stage":"process_boundary","reasonCode":"TRANSPORT_WRITE_FAILED"}}}"#.into());
         let mut captured = Vec::new();
         let mut operation = "op-acceptance".to_string();
         for payload in payloads.lines().filter(|p| !p.trim().is_empty()) {

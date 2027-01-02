@@ -152,7 +152,8 @@ def test_actual_rust_wire_when_provided(client, tmp_path):
     assert catalog["evidence"]["service_key"] == "fixture.model.service"
     dependency = next(r for r in reports if r["error"]["code"] == "PLUGIN_DEPENDENCIES_MISSING")
     assert dependency["evidence"]["cause_type"] == "FileNotFoundError"
-    assert ".sakura-dependencies.json" in dependency["evidence"]["diagnostic"]
+    assert "[LOCAL_PATH]" in dependency["evidence"]["diagnostic"]
+    assert "sakura-dependency-evidence-" not in json.dumps(dependency)
     groups = client.get("/admin/api/v2/groups", params={"includeTest": True}).json()
     assert groups["total"] == len(reports)
     bundle = tmp_path / "actual-wire.zip"

@@ -37,6 +37,18 @@ Windows 键盘死锁回归使用隔离用户目录启动真实桌面壳，交错
 
 Windows 本地构建可在仓库的 `.cargo/config.toml` 中设置 `[build]` 的 `target-dir`，例如 `"../sakura-build"`，将缓存放到仓库旁边。启动、打包和原生界面测试使用 Cargo 的实际输出目录。本机路径配置无需提交；新工作树通过本地环境初始化脚本复制该配置，各工作树使用自己的相邻缓存目录。
 
+## 跨端诊断验收
+
+在仓库根目录用 PowerShell 运行以下命令。最后一步需要在线服务的依赖和 FastAPI 测试客户端。本地模型夹具模拟鉴权失败，Rust 将请求发到回环地址，服务从临时数据库导出 ZIP 并核对错误位置、模型统计和终态。
+
+```powershell
+$env:SAKURA_ACCEPTANCE_CORE_WIRE = Join-Path $env:TEMP "sakura-core-wire.jsonl"
+$env:SAKURA_ACCEPTANCE_WIRE_OUTPUT = Join-Path $env:TEMP "sakura-http-wire.json"
+runtime\python.exe tests/integration/capture_core_wire.py $env:SAKURA_ACCEPTANCE_CORE_WIRE
+cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml telemetry::tests::acceptance_wire_capture_preserves_core_location_and_terminal -- --exact
+runtime\python.exe services/sakura/tests/verify_captured_wire.py $env:SAKURA_ACCEPTANCE_WIRE_OUTPUT
+```
+
 ## 维护
 
 新增测试先说明能发现什么业务错误。确需注册到 Harness 时，将窄命令加入 `cases`，再引用到相应 profile；文件删除时同步移除入口。测试标准统一见 [AGENTS.md](../AGENTS.md)。

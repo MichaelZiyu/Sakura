@@ -3,9 +3,6 @@ from unittest.mock import MagicMock
 
 import io
 import json
-import threading
-from types import SimpleNamespace
-from functools import partial
 
 import pytest
 
@@ -14,9 +11,7 @@ from app.core_host import runtime_logging
 from app.core_host.runtime_logging import TELEMETRY_BRIDGE_PREFIX, install_runtime_logging
 from sakura_assistant.llm import api_client
 from sakura_assistant import diagnostics
-from app.core_host.plugin_host_services import _LoggingHostService
-from app.plugins.host_services import HOST_CALLER
-from app.plugins.sakura_plugin_sdk import _LoggingProxy
+from tests.integration.assistant_logging import assistant_logging
 from sakura_assistant.llm.api_client import ApiRequestError, DialogueSettings, AssistantModelClient
 
 
@@ -35,39 +30,9 @@ SENTINELS = {
 
 
 @pytest.fixture(autouse=True)
-def assistant_metric_host_bridge(monkeypatch):
-    host = _LoggingHostService()
-    delivered = threading.Event()
-
-    def emit(severity, message, *, fields):
-        token = HOST_CALLER.set("sakura.assistant.default")
-        try:
-            return host.call("emit", [[{"severity": severity, "message": message, "fields": fields}], 0])
-        finally:
-            HOST_CALLER.reset(token)
-
-    def remote_call(service, method, args):
-        assert service == "sakura.host.logging"
-        token = HOST_CALLER.set("sakura.assistant.default")
-        try:
-            result = host.call(method, args)
-            delivered.set()
-            return result
-        finally:
-            HOST_CALLER.reset(token)
-
-    logger = _LoggingProxy(SimpleNamespace(in_process=False, _logging_closed=False, _remote_call=remote_call))
-    # Wait for delivery before a test closes Core's bridge.
-    def model_call(candidate):
-        delivered.clear()
-        accepted = logger.model_call(candidate)
-        assert delivered.wait(3), "the SDK metric did not reach Core"
-        return accepted
-
-    monkeypatch.setattr(diagnostics, "_logger", SimpleNamespace(model_call=model_call,
-        **{severity: partial(emit, severity) for severity in ("debug", "info", "warning", "error")}))
-    yield
-    logger.close()
+def assistant_metric_host_bridge():
+    with assistant_logging():
+        yield
 
 
 def _telemetry_payloads(stream: io.BytesIO) -> list[dict[str, object]]:
@@ -117,7 +82,6 @@ def test_model_metric_bridge_is_body_free_and_projects_custom_model(monkeypatch,
 def test_unhandled_error_bridge_preserves_original_error_and_stack() -> None:
     stream = io.BytesIO()
     bridge = install_runtime_logging(stream)
-    client = AssistantModelClient(DialogueSettings(model=""), model_client=MagicMock())
     try:
         try:
             raise api_client.ApiConfigError(SENTINELS["exception"])

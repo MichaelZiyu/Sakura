@@ -3,8 +3,8 @@
 import json, os, sys, tempfile
 from pathlib import Path
 
-root = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(root))
+tests = Path(__file__).resolve().parent
+sys.path[:0] = [str(tests.parent), str(tests)]
 work = Path(tempfile.mkdtemp(prefix="sakura-v2-acceptance-"))
 os.environ["SAKURA_TELEMETRY_DB_PATH"] = str(work / "telemetry.db")
 os.environ["SAKURA_TELEMETRY_EXPORT_ROOT"] = str(work / "exports")
@@ -27,7 +27,7 @@ with TestClient(app, base_url="http://admin.cialloo.cn") as client:
         rows = [json.loads(x) for x in archive.read("error_events.jsonl").splitlines()]
         assert rows[0]["reason_code"] == "TRANSPORT_WRITE_FAILED"
         assert any(
-            f.get("file") == "app/core_host/server.py" and f.get("function") == "send"
+            f.get("file") == "app/core_host/response_writer.py" and f.get("function") == "send"
             for f in rows[0]["stack"]
         )
         assert rows[0]["generation"] == "acceptance-generation" and rows[0][

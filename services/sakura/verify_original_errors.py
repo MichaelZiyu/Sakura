@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def capture(destination):
     sys.path.insert(0, str(ROOT))
     from app.core_host.runtime_logging import install_runtime_logging, TELEMETRY_BRIDGE_PREFIX, CORE_BRIDGE_PREFIX
-    from app.core_host.plugin_host_services import _ModelSlotsHostService
+    from app.core_host.model_slots_host import ModelSlotsHostService
     from app.core.runtime_log import log_message
     from app.core.diagnostics import exception_diagnostics
     from app.plugins.dependencies import PluginDependencyRoots, PluginDependencyError
@@ -39,7 +39,7 @@ def capture(destination):
         def failed_callback(*_):
             raise OSError(13, "模型配置读取失败", "C:/测试 用户/config.json")
 
-        slots = _ModelSlotsHostService(failed_callback)
+        slots = ModelSlotsHostService(failed_callback)
         for slot in ("chat", "summary"):
             slots.call("register", ["fixture.models", {
                 "slotId": slot, "label": slot, "description": "", "modelKind": "chat_completion", "required": False, "order": 0,
@@ -66,6 +66,7 @@ def capture(destination):
             if record["event"] != "core.error.unhandled":
                 lines.append(json.dumps({"kind": "runtimeLog", "record": record}, ensure_ascii=False).encode("utf-8"))
     assert len(lines) == 6
+    assert any(b".sakura-dependencies.json" in line for line in lines)
     Path(destination).write_bytes(b"\n".join(lines) + b"\n")
 
 
