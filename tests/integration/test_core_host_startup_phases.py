@@ -9,7 +9,7 @@ import pytest
 
 from app.core_host.plugin_application import PluginApplicationHost
 from app.core_host.real_chat import RealChatBoundary
-from app.core_host.server import HostConfig, ReadinessController
+from app.core_host.readiness import HostConfig, ReadinessController
 from app.core_host.plugin_settings import PluginSettingsBoundary
 from app.core_host.tts_boundary import TTSBoundary
 from app.storage.runtime_roots import RuntimeRoots

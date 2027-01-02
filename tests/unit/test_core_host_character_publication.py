@@ -2,7 +2,7 @@ from types import SimpleNamespace
 import threading
 import pytest
 
-from app.core_host.server import HostConfig, ReadinessController
+from app.core_host.readiness import HostConfig, ReadinessController
 from app.storage.runtime_roots import RuntimeRoots
 from app.config.character_loader import CharacterProfile
 from app.core_host.assistant_adapter import AssistantSession, ReadinessResult, project_current_character_summary

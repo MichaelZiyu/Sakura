@@ -11,7 +11,9 @@ from app.storage.runtime_roots import RuntimeRoots
 
 from .protocol import ProtocolError
 from .runtime_logging import RuntimeLoggingBridge, install_runtime_logging
-from .server import HostConfig, TransportFailure, WriterError, run_host
+from .readiness import HostConfig, InitializationShutdownTimeout
+from .response_writer import WriterError
+from .server import TransportFailure, run_host
 
 
 class StdoutPollutionError(RuntimeError):
@@ -70,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"CORE_HOST_PROTOCOL_ERROR {error.code}\n")
         sys.stderr.flush()
         return 64
-    except (TransportFailure, WriterError, StdoutPollutionError) as error:
+    except (TransportFailure, WriterError, InitializationShutdownTimeout, StdoutPollutionError) as error:
         if runtime_logging is not None:
             runtime_logging.emit_unhandled("CORE_HOST_TRANSPORT_ERROR", error)
         sys.stderr.write(f"CORE_HOST_TRANSPORT_ERROR {type(error).__name__}\n")

@@ -13,7 +13,7 @@ from collections import Counter, deque
 from collections.abc import Mapping
 from dataclasses import dataclass
 from time import monotonic
-from typing import Any, BinaryIO
+from typing import BinaryIO
 from app.core.diagnostics import current_diagnostic_secrets, exception_diagnostics, safe_diagnostic_text
 
 from app.plugins.sakura_plugin_sdk import redact_log_payload

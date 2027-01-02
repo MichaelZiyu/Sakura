@@ -18,6 +18,15 @@ MESSAGE_KINDS = frozenset({"request", "response", "event"})
 PRIORITIES = frozenset({"control", "interactive", "background"})
 
 
+CAPABILITIES = (
+    "system.hello",
+    "system.health",
+    "system.shutdown",
+    "core.initialize",
+    "core.snapshot",
+)
+
+
 class ProtocolError(RuntimeError):
     """Protocol failure with a stable machine-readable code."""
 

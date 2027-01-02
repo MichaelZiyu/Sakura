@@ -11,7 +11,7 @@ from app.plugin_sdk.sakura_tools import ToolRegistry
 from app.config.core_config_reader import CoreConfigReader
 from app.core_host.assistant_adapter import AssistantAdapter
 from app.core_host.protocol import response
-from app.core_host.server import HostConfig
+from app.core_host.readiness import HostConfig
 from app.storage.runtime_roots import RuntimeRoots
 
 
@@ -70,7 +70,7 @@ def _adapter(root):
 
 
 def test_readiness_initialization_retains_uncaught_producer_error(tmp_path, monkeypatch):
-    from app.core_host.server import ReadinessController
+    from app.core_host.readiness import ReadinessController
 
     errors = []
     monkeypatch.setattr("app.core_host.assistant_adapter.log_event",

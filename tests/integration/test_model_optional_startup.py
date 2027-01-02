@@ -35,7 +35,7 @@ class NoModelDependencies(importlib.abc.MetaPathFinder):
             raise AssertionError('Core imported a model dependency: ' + fullname)
 sys.meta_path.insert(0, NoModelDependencies())
 sys.path.insert(0, sys.argv[1])
-from app.core_host.server import HostConfig, ReadinessController
+from app.core_host.readiness import HostConfig, ReadinessController
 from app.core_host.provider_settings import ProviderSettingsBoundary
 from app.core_host.plugin_settings import PluginSettingsBoundary
 from app.storage.runtime_roots import RuntimeRoots

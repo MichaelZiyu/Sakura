@@ -6,7 +6,8 @@ import threading
 from types import SimpleNamespace
 
 from app.core_host.protocol import decode_frame
-from app.core_host.server import ControlDispatcher, HostConfig, run_host
+from app.core_host.server import ControlDispatcher, run_host
+from app.core_host.readiness import HostConfig
 from app.core_host.visual_host import VisualControlResult
 from app.storage.timeline import TimelineKind
 from app.storage.runtime_roots import RuntimeRoots

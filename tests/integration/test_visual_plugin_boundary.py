@@ -66,7 +66,7 @@ def _control(resource, payload):
 def initialized_controller(application, package, monkeypatch):
     from types import SimpleNamespace
     from app.core_host.assistant_adapter import AssistantAdapter
-    from app.core_host.server import HostConfig, ReadinessController
+    from app.core_host.readiness import HostConfig, ReadinessController
     from app.plugins.runtime_v4 import PluginRuntimeError
 
     config = package.parents[1] / "config"

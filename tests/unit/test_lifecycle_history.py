@@ -10,7 +10,8 @@ from app.config.character_loader import CharacterProfile
 from app.core_host.assistant_adapter import ReadinessResult
 from app.core_host.character_presentation import project_character_presentation
 from app.core_host.lifecycle_history import LifecycleHistory
-from app.core_host.server import ControlDispatcher, HostConfig, ReadinessController
+from app.core_host.server import ControlDispatcher
+from app.core_host.readiness import HostConfig, ReadinessController
 from app.storage.paths import StoragePaths
 from app.storage.runtime_roots import RuntimeRoots
 from app.storage.timeline import TimelineKind, TimelineStore

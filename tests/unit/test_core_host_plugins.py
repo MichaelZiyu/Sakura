@@ -82,7 +82,7 @@ class Plugin:
 
 
 def test_assistant_failure_keeps_plugin_application_manageable(tmp_path: Path) -> None:
-    from app.core_host.server import HostConfig, ReadinessController
+    from app.core_host.readiness import HostConfig, ReadinessController
 
     class FailingInitializer:
         def initialize(self, _cancel) -> object:
@@ -136,7 +136,7 @@ def test_session_is_published_only_after_application_binding(
 ) -> None:
     from app.core_host import plugin_application
     from app.core_host.assistant_adapter import ReadinessResult
-    from app.core_host.server import HostConfig, ReadinessController
+    from app.core_host.readiness import HostConfig, ReadinessController
 
     entered = threading.Event()
     release = threading.Event()
@@ -229,7 +229,7 @@ def test_plugin_start_failure_closes_unpublished_application_resources(
     tmp_path: Path, monkeypatch, cleanup_fails: bool,
 ) -> None:
     from app.core_host import plugin_application
-    from app.core_host.server import HostConfig, ReadinessController
+    from app.core_host.readiness import HostConfig, ReadinessController
 
     closed: list[str] = []
 
@@ -271,7 +271,7 @@ def test_shutdown_stops_starting_plugin_application_before_joining_initializer(
 ) -> None:
     from app.core_host import plugin_application
     from app.core_host.assistant_adapter import ReadinessResult
-    from app.core_host.server import HostConfig, ReadinessController
+    from app.core_host.readiness import HostConfig, ReadinessController
 
     started = threading.Event()
     stopped = threading.Event()

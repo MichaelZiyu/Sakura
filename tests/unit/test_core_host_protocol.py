@@ -22,7 +22,10 @@ from app.core_host.protocol import (
     read_frame,
     response,
 )
-from app.core_host.server import ControlDispatcher, HostConfig, ResponseWriter, WriterError, run_host
+from app.core_host.server import ControlDispatcher, run_host
+from app.core_host.readiness import HostConfig
+from app.core_host import readiness, response_writer
+from app.core_host.response_writer import ResponseWriter, WriterError
 from app.storage.runtime_roots import RuntimeRoots
 
 
@@ -500,7 +503,7 @@ def test_router_event_acknowledges_protocol_write_or_fails_generation(write_fail
 def test_writer_queue_saturation_and_slow_write_fail_with_bounded_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(server_module, "_WRITER_OPERATION_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(response_writer, "_WRITER_OPERATION_TIMEOUT_SECONDS", 0.05)
 
     class BlockingOutput:
         def __init__(self) -> None:
@@ -533,7 +536,7 @@ def test_writer_queue_saturation_and_slow_write_fail_with_bounded_errors(
     assert getattr(failures[0], "code", None) == "TRANSPORT_WRITE_FAILED"
 
     saturated = None
-    for index in range(server_module.WRITER_QUEUE_LIMIT + 2):
+    for index in range(response_writer.WRITER_QUEUE_LIMIT + 2):
         message = dict(first)
         message["id"] = f"queued-{index}"
         try:
@@ -728,7 +731,7 @@ def test_run_host_reaches_writer_cleanup_when_initializer_close_never_returns(
 
     monkeypatch.setattr(server_module, "ControlDispatcher", Dispatcher)
     monkeypatch.setattr(server_module, "ResponseWriter", Writer)
-    monkeypatch.setattr(server_module, "CLOSE_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(readiness, "CLOSE_TIMEOUT_SECONDS", 0.1)
     failures: list[BaseException] = []
     host_done = threading.Event()
 

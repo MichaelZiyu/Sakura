@@ -54,7 +54,8 @@ def jobs():
 @pytest.mark.parametrize("terminal", ["TTS_DISABLED", "completed", "cancelled", "detach"])
 def test_unstarted_reply_segments_release_background_fill_at_terminal(tmp_path, monkeypatch, terminal):
     from app.core_host.router import ConcurrentHostRouter
-    from app.core_host.server import ControlDispatcher, HostConfig, TTS_CAPABILITY, run_host
+    from app.core_host.server import ControlDispatcher, TTS_CAPABILITY, run_host
+    from app.core_host.readiness import HostConfig
     from app.storage.runtime_roots import RuntimeRoots
 
     generation = "tts-lifecycle"

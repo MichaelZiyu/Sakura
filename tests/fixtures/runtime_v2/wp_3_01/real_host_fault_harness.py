@@ -104,7 +104,8 @@ def _run_host(
     factory: object,
 ) -> None:
     from app.core_host.protocol import read_frame
-    from app.core_host.server import ControlDispatcher, ResponseWriter
+    from app.core_host.server import ControlDispatcher
+    from app.core_host.response_writer import ResponseWriter
 
     writer = ResponseWriter(output_stream)
     dispatcher = ControlDispatcher(config, initializer_factory=factory)  # type: ignore[arg-type]
@@ -160,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(args.repo_root.resolve(strict=True)))
     assert args.python_path_entry is not None
     sys.path.insert(1, str(args.python_path_entry.resolve(strict=True)))
-    from app.core_host.server import HostConfig
+    from app.core_host.readiness import HostConfig
     from app.storage.runtime_roots import RuntimeRoots
 
     input_stream = sys.stdin.buffer

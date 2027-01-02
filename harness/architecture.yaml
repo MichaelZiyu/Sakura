@@ -112,12 +112,14 @@ nodes:
       - app/core_host/plugin_hooks.py
       - app/core_host/plugin_host_services.py
       - app/core_host/plugin_runtime_application.py
-  host-protocol: {name: 宿主协议与日志, files: [app/core_host/protocol.py, app/core_host/runtime_logging.py]}
+  host-protocol: {name: 宿主协议与日志, files: [app/core_host/protocol.py, app/core_host/response_writer.py, app/core_host/runtime_logging.py]}
   host:
     name: 宿主启动和路由
     files:
       - app/core_host/__init__.py
       - app/core_host/__main__.py
+      - app/core_host/character_snapshot.py
+      - app/core_host/readiness.py
       - app/core_host/router.py
       - app/core_host/server.py
   sdk: {name: SDK包入口, files: [app/plugin_sdk/__init__.py]}

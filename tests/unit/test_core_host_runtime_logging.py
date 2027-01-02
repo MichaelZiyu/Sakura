@@ -322,7 +322,7 @@ def test_exception_diagnostics_add_safe_root_cause_location() -> None:
 
 
 def test_unhandled_transport_error_uses_only_stable_safe_diagnostic() -> None:
-    from app.core_host.server import WriterError
+    from app.core_host.response_writer import WriterError
 
     stream = io.BytesIO()
     bridge = install_runtime_logging(stream)

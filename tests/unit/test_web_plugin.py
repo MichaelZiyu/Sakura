@@ -220,7 +220,7 @@ def test_disabling_external_web_cancels_pending_worker_and_withdraws_tools(tmp_p
 
 
 def test_production_initialization_offers_plugin_without_legacy_setup(tmp_path: Path) -> None:
-    from app.core_host.server import HostConfig, ReadinessController
+    from app.core_host.readiness import HostConfig, ReadinessController
     runtime_roots = roots(tmp_path)
     seen = []
     initializer_created = threading.Event()
